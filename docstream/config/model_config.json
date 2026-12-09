@@ -1,0 +1,20 @@
+{
+  "default_host": "localhost",
+  "default_port": 5000,
+  "models": {
+    "default": {
+      "base_args": [
+        "--gpu-memory-utilization",
+        "0.85",
+        "--dtype",
+        "auto"
+      ],
+      "variants": {
+        "default": {
+          "name": "Стандартная",
+          "args": []
+        }
+      }
+    }
+  }
+}
