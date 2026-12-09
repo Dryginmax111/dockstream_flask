@@ -1,0 +1,21 @@
+{
+  "name": "Конфигурация по умолчанию",
+  "description": "Базовая конфигурация для любых GPU",
+  "gpu_count": 1,
+  "total_memory_gb": 8,
+  "per_gpu_memory_gb": 8,
+  "is_dual": false,
+  "vllm_params": {
+    "gpu_memory_utilization": 0.8,
+    "tensor_parallel_size": 1,
+    "dtype": "auto",
+    "max_model_len": 4096,
+    "swap_space": 1,
+    "max_num_seqs": 4,
+    "max_num_batched_tokens": 512,
+    "block_size": 16
+  },
+  "recommended_models": [
+    "*"
+  ]
+}
