@@ -1,0 +1,21 @@
+{
+  "name": "Qwen_Qwen3-14B",
+  "family": "qwen",
+  "description": "Конфигурация для модели Qwen_Qwen3-14B",
+  "type": "chat",
+  "path": "/home/datalab/nfs/models/Qwen/Qwen_Qwen3-14B",
+  "base_args": [
+    "--host", "0.0.0.0",
+    "--port", "5000",
+    "--gpu-memory-utilization", "0.85",
+    "--dtype", "bfloat16",
+    "--tensor-parallel-size", "2",
+    "--max-model-len", "8192"
+  ],
+  "env": {
+    "VLLM_USE_V1": "0",
+    "VLLM_WORKER_MULTIPROC_METHOD": "fork"
+  },
+  "base_memory_requirement_gb": 32,
+  "command": "vllm serve"
+}
