@@ -1,0 +1,23 @@
+{
+  "name": "Две карты NVIDIA A100 40GB",
+  "description": "Две карты A100 PCIe с 40GB памяти каждая (всего 80GB)",
+  "gpu_count": 2,
+  "total_memory_gb": 80,
+  "per_gpu_memory_gb": 40,
+  "is_dual": true,
+  "dual_configuration": true,
+  "vllm_params": {
+    "gpu_memory_utilization": 0.85,
+    "tensor_parallel_size": 2,
+    "dtype": "bfloat16",
+    "max_model_len": 8192
+  },
+  "recommended_models": [
+    "Qwen2-72B-Instruct",
+    "Llama-3-70B",
+    "Qwen-VL-Chat",
+    "Mixtral-8x7B",
+    "Qwen2-7B-Instruct",
+    "Llama-3-8B-Instruct"
+  ]
+}
