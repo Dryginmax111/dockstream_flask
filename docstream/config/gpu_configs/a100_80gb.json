@@ -1,0 +1,19 @@
+{
+  "name": "NVIDIA A100 80GB",
+  "description": "Мощная карта A100 SXM4 с 80GB памяти",
+  "gpu_count": 1,
+  "total_memory_gb": 80,
+  "per_gpu_memory_gb": 80,
+  "vllm_params": {
+    "gpu_memory_utilization": 0.85,
+    "tensor_parallel_size": 1,
+    "dtype": "bfloat16",
+    "max_model_len": 122880
+  },
+  "recommended_models": [
+    "Qwen2-72B-Instruct",
+    "Llama-3-70B",
+    "Qwen-VL-Chat",
+    "Mixtral-8x7B"
+  ]
+}
