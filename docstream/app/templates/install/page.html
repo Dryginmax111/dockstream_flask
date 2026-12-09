@@ -1,0 +1,356 @@
+{% extends "base.html" %}
+{% block title %}Установка языковых моделей — DocStream{% endblock %}
+
+{% block sidebar_content %}
+<div class="sidebar-section-header">Информация</div>
+<div class="sidebar-meta">
+  <div>💾 Свободно: <strong id="free-gb">—</strong></div>
+  <div>🔑 Токен SberOSC: <span id="has-token" class="badge">—</span></div>
+  <hr>
+  <div class="tiny mono">📁 {{ cfg.BASE_MODELS_DIR }}</div>
+</div>
+<div class="divider"></div>
+<div class="sidebar-section-header">Разделы</div>
+<a class="menu-item active">🧠 Установка языковых моделей</a>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title"><span class="icon">🧠</span> Установка языковых моделей</h1>
+</div>
+
+<div class="card">
+  <div class="card-title">🧹 Управление моделями</div>
+  <div class="alert alert-warn"><span class="alert-icon">⚠️</span><div class="alert-text">Внимание! Действие удаления безвозвратно удалит выбранную модель.</div></div>
+  <div id="installed-list"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">📦 Стандартные модели</div>
+  <div class="grid grid-cols-2" id="standard-list"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">📦 Установленные кастомные модели</div>
+  <div class="grid grid-cols-2" id="custom-list"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">🔧 Установка пользовательских моделей</div>
+  <div class="muted small mb-2">Укажите название папки (куда сохранить модель) и ссылки SberOSC — по одной на строку.</div>
+  <div id="custom-form"></div>
+  <button class="btn mt-2" id="add-custom-btn">➕ Добавить модель</button>
+</div>
+
+<div class="card">
+  <div class="card-title">⚙️ Настройки установки</div>
+  <div class="form-row">
+    <label class="form-label">Максимальное время ожидания для одного файла (часы)</label>
+    <input type="range" id="timeout-slider" min="1" max="72" value="24" oninput="document.getElementById('timeout-value').textContent = this.value + ' ч.'">
+    <span class="badge accent" id="timeout-value">24 ч.</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Установить</div>
+  <div id="install-summary" class="alert alert-info" style="display:none"></div>
+  <button class="btn btn-primary btn-lg" id="install-btn" disabled>🚀 Начать установку</button>
+</div>
+
+<div id="install-box" style="display:none" class="card">
+  <div class="card-title"><span class="live-dot running"></span> <span id="install-status">Установка...</span></div>
+  <div class="progress mt-1"><div class="progress-bar" id="install-bar" style="width: 0%"></div></div>
+  <div id="install-log" class="log-container mt-2"></div>
+  <div class="btn-row mt-1"><button class="btn btn-danger" id="install-cancel">⏹️ Отменить</button></div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[install] fetch error", url, r.status, txt.slice(0, 300));
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  let qwenSelected = false, nanonetsSelected = false;
+  let customRows = [];
+  let standardModelsCache = [];
+  let currentJobId = null;
+  const LS_KEY = "docstream_install_job";
+
+  async function load() {
+    let inst, std, tok, free;
+    try {
+      [inst, std, tok, free] = await Promise.all([
+        fetchJSON("/install/api/installed"),
+        fetchJSON("/install/api/standard"),
+        fetchJSON("/install/api/token"),
+        fetchJSON("/install/api/disk-free"),
+      ]);
+    } catch (e) {
+      document.getElementById("installed-list").innerHTML =
+        '<div class="alert alert-error">❌ Не удалось загрузить данные: ' + escapeHtml(e.message) + '</div>';
+      console.error("[install] load failed:", e);
+      return;
+    }
+    standardModelsCache = std.models || [];
+
+    document.getElementById("free-gb").textContent = (free.free_gb || 0).toFixed(1) + " ГБ";
+    document.getElementById("has-token").textContent = tok.has_token ? "✅ есть" : "❌ нет";
+    document.getElementById("has-token").className = "badge " + (tok.has_token ? "badge-success" : "badge-error");
+
+    const il = document.getElementById("installed-list");
+    if (!inst.models || !inst.models.length) {
+      il.innerHTML = '<div class="empty-state"><div class="empty-icon">📥</div><div class="empty-text">Модели не установлены</div></div>';
+    } else {
+      il.innerHTML = inst.models.map(m => `
+        <div class="card-row">
+          <span class="dot ${m.valid ? "success" : "error"}"></span>
+          <strong>${escapeHtml(m.name)}</strong>
+          <span class="badge">${m.size_gb} ГБ</span>
+          <span class="badge ${m.valid ? "badge-success" : "badge-warn"}">${m.valid ? "OK" : "Повреждена"}</span>
+          <button class="btn-icon danger" data-del="${escapeHtml(m.name)}">🗑️</button>
+        </div>
+      `).join("");
+      il.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Удалить модель " + b.dataset.del + "?")) return;
+        try {
+          const d = await fetchJSON("/install/api/delete", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: b.dataset.del }),
+          });
+          if (d.ok) { toast("Удалено", "success"); load(); } else toast(d.error, "error");
+        } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      }));
+    }
+
+    const sl = document.getElementById("standard-list");
+    if (!std.models || !std.models.length) {
+      sl.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Нет стандартных моделей</div></div>';
+    } else {
+      sl.innerHTML = std.models.map(m => `
+        <div class="model-card ${m.installed ? "installed" : "not-installed"}">
+          <div class="model-card-header">
+            <div>
+              <div class="model-card-title">${escapeHtml(m.name)}</div>
+              <div class="model-card-desc">${escapeHtml(m.desc || "")}</div>
+            </div>
+            <span class="badge ${m.installed ? "badge-success" : "badge-warn"}">${m.installed ? "✅ Установлена" : "⏳ Не установлена"}</span>
+          </div>
+          <div class="model-card-meta">
+            <span>📦 ${m.archive_gb} ГБ</span>
+            <span>📁 ${m.extracted_gb} ГБ</span>
+            <span>📦 Частей: ${m.urls_count}</span>
+          </div>
+          ${!m.installed ? `
+            <div class="mt-1">
+              <label class="toggle">
+                <input type="checkbox" data-install-key="${m.key}"><span class="toggle-track"></span>
+                <span class="toggle-label">Установить</span>
+              </label>
+            </div>` : '<div class="alert alert-success mt-1"><div class="alert-text">Модель уже установлена</div></div>'}
+        </div>
+      `).join("");
+      sl.querySelectorAll("[data-install-key]").forEach(cb => {
+        cb.addEventListener("change", () => {
+          if (cb.dataset.installKey === "Qwen") qwenSelected = cb.checked;
+          else if (cb.dataset.installKey === "nanonets") nanonetsSelected = cb.checked;
+          updateSummary();
+        });
+      });
+    }
+
+    const cl = document.getElementById("custom-list");
+    const custom = (inst.models || []).filter(m => m.name !== "Qwen" && m.name !== "nanonets");
+    if (!custom.length) {
+      cl.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Нет установленных кастомных моделей</div></div>';
+    } else {
+      cl.innerHTML = custom.map(m => `
+        <div class="model-card installed">
+          <div class="model-card-header">
+            <div>
+              <div class="model-card-title">📦 ${escapeHtml(m.name)}</div>
+              <div class="model-card-desc">Пользовательская модель</div>
+            </div>
+            <span class="badge ${m.valid ? "badge-success" : "badge-warn"}">${m.valid ? "✓ OK" : "⚠ Повреждена"}</span>
+          </div>
+          <div class="model-card-meta"><span>💾 ${m.size_gb} ГБ</span></div>
+          <div class="tiny mono mt-1">${escapeHtml(m.path)}</div>
+        </div>
+      `).join("");
+    }
+
+    renderCustomForm();
+    updateSummary();
+  }
+
+  function renderCustomForm() {
+    const box = document.getElementById("custom-form");
+    if (!customRows.length) customRows = [{ name: "", urls: "" }];
+    box.innerHTML = customRows.map((m, i) => `
+      <div class="cols-2-7-1 mb-1">
+        <input type="text" class="form-input" data-cn="${i}" value="${escapeHtml(m.name)}" placeholder="Название папки">
+        <textarea class="form-textarea" data-cu="${i}" placeholder="Ссылки (по одной на строку)">${escapeHtml(m.urls)}</textarea>
+        <button class="btn btn-danger btn-sm" data-cdel="${i}">🗑️</button>
+      </div>
+    `).join("");
+    box.querySelectorAll("[data-cn]").forEach(inp => inp.addEventListener("input", () => customRows[parseInt(inp.dataset.cn)].name = inp.value));
+    box.querySelectorAll("[data-cu]").forEach(inp => inp.addEventListener("input", () => customRows[parseInt(inp.dataset.cu)].urls = inp.value));
+    box.querySelectorAll("[data-cdel]").forEach(b => b.addEventListener("click", () => {
+      customRows.splice(parseInt(b.dataset.cdel), 1);
+      renderCustomForm();
+      updateSummary();
+    }));
+  }
+
+  function updateSummary() {
+    const customValid = customRows.filter(m => m.name.trim() && m.urls.trim());
+    const total = (qwenSelected ? 1 : 0) + (nanonetsSelected ? 1 : 0) + customValid.length;
+    const box = document.getElementById("install-summary");
+    const btn = document.getElementById("install-btn");
+    if (!total) { box.style.display = "none"; btn.disabled = true; return; }
+    let totalSize = 0;
+    if (qwenSelected) totalSize += 21.8 + 28.1;
+    if (nanonetsSelected) totalSize += 5.6 + 7.2;
+    totalSize += customValid.length * 10;
+    box.style.display = "flex";
+    box.innerHTML = "📦 Выбрано: <strong>" + total + "</strong> моделей · требуется: <strong>" + totalSize.toFixed(1) + " ГБ</strong>";
+    btn.disabled = false;
+  }
+
+  document.getElementById("add-custom-btn").addEventListener("click", () => {
+    customRows.push({ name: "", urls: "" });
+    renderCustomForm();
+    updateSummary();
+  });
+
+  function attachToJob(jobId) {
+    currentJobId = jobId;
+    sessionStorage.setItem(LS_KEY, jobId);
+    document.getElementById("install-box").style.display = "block";
+    document.getElementById("install-log").innerHTML = "";
+    document.getElementById("install-status").textContent = "♻️ Восстановление...";
+    pollJob(jobId, {
+      interval: 1500,
+      onUpdate: (j) => {
+        document.getElementById("install-bar").style.width = Math.round(j.progress * 100) + "%";
+        document.getElementById("install-status").textContent = j.status_text;
+      },
+      onLog: (lines) => lines.forEach(l => document.getElementById("install-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+      onDone: (j) => {
+        sessionStorage.removeItem(LS_KEY);
+        if (j.status === "done") {
+          document.getElementById("install-status").textContent = "✅ " + (j.status_text || "Готово");
+          toast("Установка завершена", "success");
+          load();
+        } else if (j.status === "cancelled") {
+          document.getElementById("install-status").textContent = "⏹️ Отменено";
+        } else {
+          document.getElementById("install-status").textContent = "❌ " + (j.error || j.status_text);
+        }
+      }
+    });
+  }
+
+  async function resumeIfActive() {
+    const stored = sessionStorage.getItem(LS_KEY);
+    if (stored) {
+      try {
+        const r = await fetch(withBase("/api/job/" + stored));
+        if (r.ok) {
+          const j = await r.json();
+          if (["running", "pending"].includes(j.status)) {
+            attachToJob(stored);
+            return;
+          }
+        }
+      } catch (e) {}
+      sessionStorage.removeItem(LS_KEY);
+    }
+    try {
+      const d = await fetchJSON("/api/jobs?kind=install_models&status=running");
+      if (d.jobs && d.jobs.length) attachToJob(d.jobs[0].id);
+    } catch (e) {}
+  }
+
+  document.getElementById("install-btn").addEventListener("click", async () => {
+    const selected = [];
+    if (qwenSelected) {
+      const qwen = standardModelsCache.find(m => m.key === "Qwen");
+      if (qwen) selected.push({ name: "Qwen", folder: "Qwen", urls: qwen.urls });
+    }
+    if (nanonetsSelected) {
+      const nano = standardModelsCache.find(m => m.key === "nanonets");
+      if (nano) selected.push({ name: "NanoNets", folder: "nanonets", urls: nano.urls });
+    }
+    customRows.filter(m => m.name.trim() && m.urls.trim()).forEach(m => {
+      selected.push({ name: m.name.trim(), folder: m.name.trim(), urls: m.urls.split("\n").map(s => s.trim()).filter(Boolean) });
+    });
+    if (!selected.length) { toast("Выберите хотя бы одну модель", "warn"); return; }
+
+    document.getElementById("install-box").style.display = "block";
+    document.getElementById("install-log").innerHTML = "";
+    document.getElementById("install-bar").style.width = "0%";
+    document.getElementById("install-status").textContent = "Запуск...";
+    try {
+      const d = await fetchJSON("/install/api/install", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selected,
+          timeout_hours: parseInt(document.getElementById("timeout-slider").value),
+        }),
+      });
+      if (d.error) { toast(d.error, "error"); document.getElementById("install-box").style.display = "none"; return; }
+      currentJobId = d.job_id;
+      sessionStorage.setItem(LS_KEY, currentJobId);
+      pollJob(d.job_id, {
+        interval: 1500,
+        onUpdate: (j) => {
+          document.getElementById("install-bar").style.width = Math.round(j.progress * 100) + "%";
+          document.getElementById("install-status").textContent = j.status_text;
+        },
+        onLog: (lines) => lines.forEach(l => document.getElementById("install-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+        onDone: (j) => {
+          sessionStorage.removeItem(LS_KEY);
+          if (j.status === "done") {
+            document.getElementById("install-status").textContent = "✅ " + (j.status_text || "Готово");
+            toast("Установка завершена", "success");
+            load();
+          } else if (j.status === "cancelled") {
+            document.getElementById("install-status").textContent = "⏹️ Отменено";
+          } else {
+            document.getElementById("install-status").textContent = "❌ " + (j.error || j.status_text);
+          }
+        }
+      });
+    } catch (e) { toast("Ошибка: " + e.message, "error"); document.getElementById("install-box").style.display = "none"; }
+  });
+
+  document.getElementById("install-cancel").addEventListener("click", () => {
+    if (currentJobId) fetch(withBase("/api/job/" + currentJobId), { method: "DELETE" });
+  });
+
+  function boot() {
+    load();
+    resumeIfActive();
+    fetch(withBase("/api/disk-free")).then(r => r.ok ? r.json() : null).then(d => {
+      if (d && typeof d.free_gb === "number") {
+        document.getElementById("free-gb").textContent = d.free_gb.toFixed(1) + " ГБ";
+      }
+    }).catch(() => {});
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+{% endblock %}

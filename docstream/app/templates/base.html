@@ -1,0 +1,211 @@
+{# Base layout with glassmorphism, no purple #}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="app-base" content="{{ request.script_root or '' }}">
+  <title>{% block title %}DocStream{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/glass.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+
+  {# withBase context-aware — см. ниже #}
+  <script>
+    window.APP_BASE = (document.querySelector('meta[name="app-base"]')?.content || "").replace(/\/$/, "");
+    window.withBase = function (url) {
+      if (!url) return url;
+      if (/^(https?:)?\/\//.test(url)) return url;
+      const path = url.startsWith("/") ? url : "/" + url;
+      const base = window.APP_BASE;
+      if (!base) return path;
+      const loc = window.location.pathname;
+      if (loc === base || loc.startsWith(base + "/")) {
+        return base + path;
+      }
+      return path;
+    };
+  </script>
+
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <div class="bg-aurora"></div>
+  <div class="bg-aurora bg-aurora-2"></div>
+
+  <header class="topbar glass">
+    <a href="{{ url_for('main.index') }}" class="brand">
+      <span class="brand-logo">◆</span>
+      <span class="brand-name">DocStream</span>
+    </a>
+    <nav class="topnav">
+      <a href="{{ url_for('files.page', path='upload') }}" class="nav-link {% if request.path.startswith('/files') %}active{% endif %}">Работа с файлами</a>
+      <a href="{{ url_for('llm.page', path='start') }}" class="nav-link {% if request.path.startswith('/llm') %}active{% endif %}">Работа с LLM</a>
+      <a href="{{ url_for('install.page') }}" class="nav-link {% if request.path.startswith('/install') %}active{% endif %}">Установка LLM</a>
+      <a href="{{ url_for('file_manager.page') }}" class="nav-link {% if request.path.startswith('/file-manager') %}active{% endif %}">Файловый менеджер</a>
+    </nav>
+    <div class="topbar-meta">
+      {# ─── ГЛОБАЛЬНЫЙ ИНДИКАТОР АКТИВНЫХ ЗАДАЧ ─── #}
+      <div id="global-jobs-indicator" class="global-jobs-indicator" style="display:none;">
+        <button class="global-jobs-toggle" id="global-jobs-toggle" title="Активные задачи">
+          <span class="live-dot running"></span>
+          <span id="global-jobs-count">0</span>
+        </button>
+        <div class="global-jobs-panel" id="global-jobs-panel" style="display:none;"></div>
+      </div>
+      <span class="mode-chip">{{ mode_label }}</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    {% block sidebar %}
+    <aside class="sidebar glass">
+      {% block sidebar_content %}{% endblock %}
+    </aside>
+    {% endblock %}
+
+    <main class="content">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <div class="flash-container">
+            {% for cat, msg in messages %}
+              <div class="flash flash-{{ cat }}">{{ msg }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+
+  {# ─── ГЛОБАЛЬНЫЙ ИНДИКАТОР — JS ─── #}
+  <script>
+  (function() {
+    const wrap = document.getElementById("global-jobs-indicator");
+    const btn = document.getElementById("global-jobs-toggle");
+    const cnt = document.getElementById("global-jobs-count");
+    const panel = document.getElementById("global-jobs-panel");
+    if (!wrap || !btn || !cnt || !panel) return;
+
+    const KIND_LABELS = {
+      scan_ocr:        { icon: "📷", label: "Обработка сканов" },
+      scan_tesseract:  { icon: "🔤", label: "Tesseract OCR" },
+      entity_local:    { icon: "👤", label: "Извлечение (локально)" },
+      gigachat:        { icon: "🤖", label: "Извлечение (GigaChat)" },
+      vllm_launch:     { icon: "🚀", label: "Запуск vLLM" },
+      install_models:  { icon: "📦", label: "Установка моделей" },
+      process_folder:  { icon: "📁", label: "Обработка файлов" },
+      extract_archive: { icon: "🗜️", label: "Распаковка архива" },
+    };
+    const STATUS_LABELS = {
+      pending:   "⏳ Ожидание",
+      running:   "🟢 В работе",
+      done:      "✅ Завершено",
+      error:     "❌ Ошибка",
+      cancelled: "⏹️ Отменено",
+    };
+
+    let isOpen = false;
+    let lastActive = 0;
+
+    btn.addEventListener("click", () => {
+      isOpen = !isOpen;
+      panel.style.display = isOpen ? "block" : "none";
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!wrap.contains(e.target)) {
+        isOpen = false;
+        panel.style.display = "none";
+      }
+    });
+
+    async function refresh() {
+      let data;
+      try {
+        const r = await fetch(withBase("/api/jobs?include_finished=1&limit=20"));
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        data = await r.json();
+      } catch (e) {
+        console.warn("[global-jobs] refresh failed", e);
+        return;
+      }
+      const jobs = (data.jobs || []).filter(j => j.status === "running" || j.status === "pending");
+      const recentFinished = (data.jobs || []).filter(j =>
+        (j.status === "done" || j.status === "error" || j.status === "cancelled") &&
+        j.is_recent
+      );
+
+      const activeCount = jobs.length;
+      if (activeCount > 0) {
+        wrap.style.display = "flex";
+        cnt.textContent = activeCount;
+      } else if (recentFinished.length > 0 && (Date.now() - lastActive) < 120000) {
+        // ещё 2 минуты показываем «только что завершилось»
+        wrap.style.display = "flex";
+        cnt.textContent = "✓";
+      } else {
+        wrap.style.display = "none";
+      }
+      if (activeCount > 0) lastActive = Date.now();
+
+      // Panel
+      if (!isOpen) return;
+      const items = [...jobs, ...recentFinished];
+      if (!items.length) {
+        panel.innerHTML = '<div class="global-jobs-empty">Активных задач нет</div>';
+        return;
+      }
+      panel.innerHTML = items.map(j => {
+        const kind = KIND_LABELS[j.kind] || { icon: "⚙️", label: j.kind };
+        const status = STATUS_LABELS[j.status] || j.status;
+        const pct = Math.round((j.progress || 0) * 100);
+        const prog = (j.status === "running" || j.status === "pending")
+          ? `<div class="progress mt-1"><div class="progress-bar" style="width: ${pct}%"></div></div>
+             <div class="tiny muted mt-1">${escapeHtml(j.status_text || "")} · ${pct}%</div>`
+          : "";
+        const btnCancel = (j.status === "running" || j.status === "pending")
+          ? `<button class="btn btn-sm btn-danger" data-cancel="${j.id}">⏹️</button>`
+          : "";
+        return `
+          <div class="global-job-item">
+            <div class="global-job-header">
+              <a href="${j.page_url || "#"}" class="global-job-link">
+                <span>${kind.icon}</span>
+                <strong>${escapeHtml(kind.label)}</strong>
+              </a>
+              <span class="badge ${j.status === "error" ? "badge-error" : j.status === "done" ? "badge-success" : "badge-warn"}">${status}</span>
+            </div>
+            <div class="tiny muted">${escapeHtml(j.name || "")}</div>
+            ${prog}
+            <div class="global-job-actions">
+              <a href="${j.page_url || "#"}" class="btn btn-sm">Перейти →</a>
+              ${btnCancel}
+            </div>
+          </div>`;
+      }).join("");
+
+      panel.querySelectorAll("[data-cancel]").forEach(b => {
+        b.addEventListener("click", async () => {
+          try {
+            await fetch(withBase("/api/job/" + b.dataset.cancel), { method: "DELETE" });
+            toast("Задача отменяется...", "info");
+            setTimeout(refresh, 1000);
+          } catch (e) { toast("Ошибка отмены", "error"); }
+        });
+      });
+    }
+
+    refresh();
+    setInterval(refresh, 4000);
+  })();
+  </script>
+
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

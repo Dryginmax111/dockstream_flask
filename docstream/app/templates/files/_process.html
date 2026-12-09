@@ -1,0 +1,208 @@
+{# Step 2: Processing — folder selector + process button + results panel #}
+<div class="card">
+  <div class="card-title">📁 Выбор папки для обработки</div>
+  <div class="alert alert-warn">
+    <span class="alert-icon">⚠️</span>
+    <div class="alert-text">Внимание! Действие удаления безвозвратно удалит выбранный архив.</div>
+  </div>
+  <div class="cols-3-1-1">
+    <div class="form-row">
+      <label class="form-label">Выберите ранее загруженную папку:</label>
+      <select class="form-select" id="folder-select">
+        <option value="">— загрузка списка... —</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="refresh-folders-btn">🔄 Обновить</button>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="process-btn" disabled>🚀 Начать обработку</button>
+    </div>
+  </div>
+  <div class="form-row mt-1">
+    <label class="form-checkbox">
+      <input type="checkbox" id="remove-duplicates" checked>
+      <span>Удалять дубликаты (полные дубликаты документов)</span>
+    </label>
+  </div>
+</div>
+
+<div id="process-status" style="display:none" class="card">
+  <div class="card-title"><span class="live-dot running"></span> <span id="process-status-text">Обработка...</span></div>
+  <div class="progress mt-1"><div class="progress-bar" id="process-progress-bar" style="width: 0%"></div></div>
+  <div class="small muted mt-1" id="process-current-file"></div>
+  <div id="process-log" class="log-container mt-2"></div>
+  <div class="btn-row mt-1"><button class="btn btn-danger" id="process-cancel-btn">⏹️ Остановить</button></div>
+</div>
+
+<div id="process-results" style="display:none" class="card">
+  <div class="card-title">📊 Результаты обработки</div>
+  <div id="process-stats-summary"></div>
+  <div class="divider"></div>
+  <div id="process-stats-grid" class="stat-grid"></div>
+  <div id="process-feather-info" class="alert alert-info" style="display:none"></div>
+  <div class="btn-row mt-1">
+    <a href="{{ url_for('files.page', path='results') }}" class="btn btn-primary">💾 Перейти к результатам</a>
+    <button class="btn" id="process-again-btn">🔄 Обработать другую папку</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const finalUrl = withBase(url);
+    const r = await fetch(finalUrl, opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[process] fetch error", finalUrl, r.status, txt.slice(0, 300));
+      throw new Error(`HTTP ${r.status} на ${finalUrl}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("folder-select");
+  const rf = document.getElementById("refresh-folders-btn");
+  const pb = document.getElementById("process-btn");
+  const rd = document.getElementById("remove-duplicates");
+  const statusBox = document.getElementById("process-status");
+  const statusText = document.getElementById("process-status-text");
+  const progressBar = document.getElementById("process-progress-bar");
+  const currentFile = document.getElementById("process-current-file");
+  const logBox = document.getElementById("process-log");
+  const cancelBtn = document.getElementById("process-cancel-btn");
+  const resultsBox = document.getElementById("process-results");
+  const statsSummary = document.getElementById("process-stats-summary");
+  const statsGrid = document.getElementById("process-stats-grid");
+  const featherInfo = document.getElementById("process-feather-info");
+  const againBtn = document.getElementById("process-again-btn");
+  let currentJobId = null;
+
+  async function loadFolders() {
+    fs.innerHTML = '<option value="">— загрузка... —</option>';
+    pb.disabled = true;
+    try {
+      const d = await fetchJSON("/files/api/folders");
+      const folders = Array.isArray(d.folders) ? d.folders : [];
+      if (!folders.length) {
+        fs.innerHTML = '<option value="">— нет загруженных папок —</option>';
+        if (d.error) toast("Ошибка сервера: " + d.error, "error");
+        return;
+      }
+      fs.innerHTML = folders.map(f => `<option value="${f}">${f}</option>`).join("");
+      pb.disabled = false;
+    } catch (e) {
+      fs.innerHTML = '<option value="">— ошибка загрузки —</option>';
+      toast("Не удалось загрузить список папок: " + e.message, "error");
+      console.error("[process] loadFolders failed", e);
+    }
+  }
+
+  async function loadFeatherCount() {
+    try {
+      const d = await fetchJSON("/files/api/feather-files");
+      const n = Array.isArray(d.files) ? d.files.length : 0;
+      const el = document.getElementById("sb-feather-count");
+      if (el) el.textContent = n;
+    } catch (e) { /* тихо */ }
+  }
+
+  function boot() {
+    loadFolders();
+    loadFeatherCount();
+    rf.addEventListener("click", loadFolders);
+
+    pb.addEventListener("click", async () => {
+      const folder = fs.value;
+      if (!folder) { toast("Выберите папку", "warn"); return; }
+      pb.disabled = true;
+      statusBox.style.display = "block";
+      resultsBox.style.display = "none";
+      statusText.textContent = "Запуск обработки...";
+      progressBar.style.width = "0%";
+      logBox.innerHTML = "";
+      try {
+        const d = await fetchJSON("/files/api/process", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ folder, remove_duplicates: rd.checked }),
+        });
+        if (d.error) { toast(d.error, "error"); statusText.textContent = "Ошибка: " + d.error; pb.disabled = false; return; }
+        currentJobId = d.job_id;
+        pollJob(currentJobId, {
+          interval: 1200,
+          onUpdate: (j) => {
+            progressBar.style.width = Math.round(j.progress * 100) + "%";
+            statusText.textContent = j.status_text || j.status;
+            if (j.status === "running") currentFile.textContent = j.status_text;
+          },
+          onLog: (newLines) => {
+            newLines.forEach(l => logBox.insertAdjacentHTML("beforeend", renderLogLine(l)));
+            logBox.scrollTop = logBox.scrollHeight;
+          },
+          onDone: (j) => {
+            if (j.status === "done") {
+              statusText.textContent = "✅ Готово";
+              progressBar.style.width = "100%";
+              showResults(j);
+            } else if (j.status === "cancelled") {
+              statusText.textContent = "⏹️ " + (j.status_text || "Прервано");
+            } else {
+              statusText.textContent = "❌ " + (j.error || j.status_text);
+              toast("Ошибка: " + (j.error || j.status_text), "error");
+            }
+            pb.disabled = false;
+          }
+        });
+      } catch (e) {
+        toast("Сетевая ошибка: " + e.message, "error");
+        console.error("[process] start failed", e);
+        pb.disabled = false;
+      }
+    });
+
+    cancelBtn.addEventListener("click", () => {
+      if (!currentJobId) return;
+      fetch(withBase(`/api/job/${currentJobId}`), { method: "DELETE" })
+        .then(r => r.json()).then(() => toast("Запрос на остановку отправлен", "info"))
+        .catch(() => toast("Не удалось остановить", "error"));
+    });
+
+    againBtn.addEventListener("click", () => {
+      statusBox.style.display = "none";
+      resultsBox.style.display = "none";
+      loadFolders();
+    });
+  }
+
+  function showResults(j) {
+    if (j.result && j.result.empty) {
+      statsSummary.textContent = "Нет данных для сохранения (папка не содержит документов).";
+      resultsBox.style.display = "block";
+      return;
+    }
+    const s = (j.result && j.result.stats) || {};
+    statsSummary.innerHTML = `📁 Файлов: <strong>${s.total_files ?? 0}</strong> · ✅ Уникальных: <strong>${s.unique_files ?? 0}</strong> · 🗑️ Дубликатов: <strong>${s.duplicates_removed ?? 0}</strong> · 📷 Сканы: <strong>${s.scans_found ?? 0}</strong> · ⚠️ Ошибок: <strong>${s.errors ?? 0}</strong>`;
+    statsGrid.innerHTML = `
+      <div class="stat-tile"><div class="stat-value">${s.total_files ?? 0}</div><div class="stat-label">Файлов</div></div>
+      <div class="stat-tile accent"><div class="stat-value">${s.unique_files ?? 0}</div><div class="stat-label">Уникальных</div></div>
+      <div class="stat-tile"><div class="stat-value">${s.duplicates_removed ?? 0}</div><div class="stat-label">Дубликатов</div></div>
+      <div class="stat-tile"><div class="stat-value">${s.scans_found ?? 0}</div><div class="stat-label">Сканы</div></div>
+      <div class="stat-tile"><div class="stat-value">${s.errors ?? 0}</div><div class="stat-label">Ошибок</div></div>
+      <div class="stat-tile"><div class="stat-value">${(s.processing_time_sec || 0).toFixed(2)}s</div><div class="stat-label">Время</div></div>
+    `;
+    if (j.result && j.result.saved_path) {
+      featherInfo.style.display = "flex";
+      featherInfo.innerHTML = `💾 <strong>Результат сохранён:</strong> <code>${j.result.saved_path}</code> (${j.result.row_count} строк)`;
+    }
+    resultsBox.style.display = "block";
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

@@ -1,0 +1,176 @@
+{# /llm/gpu-configs — GPU summary + config editor + model configs + command generator #}
+<div class="card">
+  <div class="card-title">🖥️ Информация о системе</div>
+  <div id="gpu-summary">— загрузка... —</div>
+</div>
+
+<div class="card">
+  <div class="card-title">📝 Управление конфигурациями GPU</div>
+  <div class="form-row">
+    <label class="form-label">Выберите конфигурацию для редактирования:</label>
+    <select class="form-select" id="cfg-select"></select>
+  </div>
+  <div class="cols-2 mt-1">
+    <div class="form-row"><label class="form-label">Название конфигурации</label><input type="text" class="form-input" id="cfg-name"></div>
+    <div class="form-row"><label class="form-label">Описание</label><input type="text" class="form-input" id="cfg-desc"></div>
+  </div>
+  <div class="cols-2 mt-1">
+    <div class="form-row"><label class="form-label">Количество GPU</label><input type="number" class="form-input" id="cfg-count" min="1" max="8" value="1"></div>
+    <div class="form-row"><label class="form-label">Общая память (GB)</label><input type="number" class="form-input" id="cfg-memory" min="1" max="512" value="16"></div>
+  </div>
+  <h4 class="mt-2">⚙️ Параметры vLLM</h4>
+  <div class="cols-3">
+    <div class="form-row"><label class="form-label">Использование памяти GPU (0..1)</label><input type="number" class="form-input" id="cfg-util" step="0.05" min="0.1" max="1.0" value="0.9"></div>
+    <div class="form-row"><label class="form-label">Тензорный параллелизм</label><select class="form-select" id="cfg-tensor"><option>1</option><option>2</option><option>4</option><option>8</option></select></div>
+    <div class="form-row"><label class="form-label">Тип данных</label><select class="form-select" id="cfg-dtype"><option>auto</option><option>bfloat16</option><option>float16</option><option>float32</option></select></div>
+  </div>
+  <div class="collapsible">
+    <div class="collapsible-header"><span>Дополнительные параметры</span><span class="chevron">▶</span></div>
+    <div class="collapsible-body">
+      <div class="cols-3 mt-1">
+        <div class="form-row"><label class="form-label">Макс. длина модели</label><input type="number" class="form-input" id="cfg-maxlen" min="512" max="262144" value="8192"></div>
+        <div class="form-row"><label class="form-label">Swap (GB)</label><input type="number" class="form-input" id="cfg-swap" min="0" max="64" value="4"></div>
+        <div class="form-row"><label class="form-label">Макс. параллельных запросов</label><input type="number" class="form-input" id="cfg-seqs" min="1" max="256" value="16"></div>
+      </div>
+    </div>
+  </div>
+  <div class="form-row mt-2"><label class="form-label">Рекомендуемые модели (через запятую)</label><input type="text" class="form-input" id="cfg-models" placeholder="Qwen, Nanonets"></div>
+  <div class="btn-row mt-2">
+    <button class="btn btn-primary" id="save-cfg-btn" style="width: 30%">💾 Сохранить изменения</button>
+    <button class="btn btn-danger" id="delete-cfg-btn" style="width: 30%">🗑️ Удалить конфигурацию</button>
+    <button class="btn" id="new-cfg-btn" style="width: 30%">➕ Новая конфигурация</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">🔄 Сканирование</div>
+  <button class="btn" id="rescan-btn">🔄 Пересканировать GPU</button>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      throw new Error(`HTTP ${r.status} на ${url}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  const cs = document.getElementById("cfg-select");
+  let allConfigs = [];
+
+  async function load() {
+    try {
+      const d = await fetchJSON("/llm/gpu-configs/api/list");
+      allConfigs = d.configs || [];
+      cs.innerHTML = allConfigs.map(c => `<option value="${c.key}" ${c.is_recommended ? "selected" : ""}>${c.name}${c.is_recommended ? " (рекомендованная)" : ""}</option>`).join("") || '<option value="">— нет конфигураций —</option>';
+      renderSummary(d.summary);
+      if (cs.value) renderCfg(cs.value);
+    } catch (e) {
+      document.getElementById("gpu-summary").innerHTML = `<div class="alert alert-error">❌ Не удалось загрузить: ${escapeHtml(e.message)}</div>`;
+    }
+  }
+
+  function renderSummary(s) {
+    const box = document.getElementById("gpu-summary");
+    if (!s || !s.detected) {
+      box.innerHTML = '<div class="alert alert-warn"><div class="alert-text">⚠️ GPU не обнаружены. Будет использоваться конфигурация по умолчанию.</div></div>';
+      return;
+    }
+    box.innerHTML = `<div class="stat-grid">
+      <div class="stat-tile accent"><div class="stat-value">${s.gpu_count}</div><div class="stat-label">GPU</div></div>
+      <div class="stat-tile"><div class="stat-value">${(s.total_memory_gb || 0).toFixed(1)} ГБ</div><div class="stat-label">Память</div></div>
+      <div class="stat-tile"><div class="stat-value">${s.recommended_config || "default"}</div><div class="stat-label">Конфигурация</div></div>
+    </div>` + (s.gpu_types ? Object.entries(s.gpu_types).map(([type, gpus]) => `
+      <div class="card-title">🔹 ${type} (${gpus.length} шт.)</div>
+      ${gpus.map(g => `<div class="card-row"><div>${g.name}</div><div><span class="badge">${((g.memory_total_gb || 0) - (g.memory_free_gb || 0)).toFixed(1)} / ${(g.memory_total_gb || 0).toFixed(0)} ГБ</span></div></div>`).join("")}
+    `).join("") : "");
+  }
+
+  function renderCfg(key) {
+    const c = allConfigs.find(x => x.key === key);
+    if (!c) return;
+    document.getElementById("cfg-name").value = c.name;
+    document.getElementById("cfg-desc").value = c.description;
+    document.getElementById("cfg-count").value = c.gpu_count;
+    document.getElementById("cfg-memory").value = c.memory_gb;
+    const vp = c.vllm_params || {};
+    document.getElementById("cfg-util").value = vp.gpu_memory_utilization || 0.9;
+    document.getElementById("cfg-tensor").value = vp.tensor_parallel_size || 1;
+    document.getElementById("cfg-dtype").value = vp.dtype || "auto";
+    document.getElementById("cfg-maxlen").value = vp.max_model_len || 8192;
+    document.getElementById("cfg-swap").value = vp.swap_space || 4;
+    document.getElementById("cfg-seqs").value = vp.max_num_seqs || 16;
+    document.getElementById("cfg-models").value = (c.recommended_models || []).join(", ");
+  }
+
+  function boot() {
+    load();
+    cs.addEventListener("change", () => renderCfg(cs.value));
+
+    document.getElementById("save-cfg-btn").addEventListener("click", async () => {
+      const key = cs.value;
+      if (!key) return;
+      const data = {
+        name: document.getElementById("cfg-name").value,
+        description: document.getElementById("cfg-desc").value,
+        gpu_count: parseInt(document.getElementById("cfg-count").value),
+        memory_gb: parseInt(document.getElementById("cfg-memory").value),
+        vllm_params: {
+          gpu_memory_utilization: parseFloat(document.getElementById("cfg-util").value),
+          tensor_parallel_size: parseInt(document.getElementById("cfg-tensor").value),
+          dtype: document.getElementById("cfg-dtype").value,
+          max_model_len: parseInt(document.getElementById("cfg-maxlen").value),
+          swap_space: parseInt(document.getElementById("cfg-swap").value),
+          max_num_seqs: parseInt(document.getElementById("cfg-seqs").value),
+        },
+        recommended_models: document.getElementById("cfg-models").value.split(",").map(s => s.trim()).filter(Boolean),
+      };
+      try {
+        const d = await fetchJSON(`/llm/gpu-configs/api/save/${encodeURIComponent(key)}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+        });
+        if (d.ok) toast("Сохранено", "success"); else toast(d.error || "Ошибка", "error");
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("delete-cfg-btn").addEventListener("click", async () => {
+      const key = cs.value;
+      if (!key) return;
+      if (key === "default") { toast("Нельзя удалить 'default'", "warn"); return; }
+      if (!confirm("Удалить конфигурацию " + key + "?")) return;
+      try {
+        const d = await fetchJSON(`/llm/gpu-configs/api/delete/${encodeURIComponent(key)}`, { method: "POST" });
+        if (d.ok) { toast("Удалено", "success"); load(); } else toast(d.error, "error");
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("new-cfg-btn").addEventListener("click", async () => {
+      const name = prompt("Имя новой конфигурации:");
+      if (!name) return;
+      try {
+        const d = await fetchJSON("/llm/gpu-configs/api/new", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: name }),
+        });
+        if (d.ok) { toast("Создано", "success"); load(); } else toast(d.error, "error");
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("rescan-btn").addEventListener("click", async () => {
+      try {
+        const d = await fetchJSON("/llm/gpu-configs/api/rescan", { method: "POST" });
+        renderSummary(d.summary);
+        toast("Сканирование завершено", "success");
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

@@ -1,0 +1,271 @@
+{# /llm/templates — manage + edit prompt templates #}
+<div class="card">
+  <div class="card-title">➕ Создать новый шаблон</div>
+  <div class="cols-2-1">
+    <div class="form-row">
+      <label class="form-label">Название нового шаблона</label>
+      <input type="text" class="form-input" id="new-name" placeholder="my_template">
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="new-create-btn">Создать</button>
+    </div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">Описание для пользователя (показывается при выборе, не включается в промпт)</label>
+    <textarea class="form-textarea" id="new-info" placeholder="Краткое описание назначения шаблона"></textarea>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">📋 Существующие шаблоны <span id="tpl-count" class="badge accent">0</span></div>
+  <div class="cols-2 mb-2">
+    <div class="form-row">
+      <label class="form-label">🔍 Поиск по названию</label>
+      <input type="text" class="form-input" id="tpl-search" placeholder="Введите название...">
+    </div>
+    <div class="form-row">
+      <label class="form-label">Сортировка</label>
+      <select class="form-select" id="tpl-sort">
+        <option value="name-asc">По названию (А-Я)</option>
+        <option value="name-desc">По названию (Я-А)</option>
+        <option value="fields-desc">По количеству полей</option>
+      </select>
+    </div>
+  </div>
+  <div id="tpl-list" class="grid grid-auto-2"></div>
+</div>
+
+<div class="card" id="tpl-editor-card" style="display:none">
+  <div class="card-title">📝 Редактор шаблона: <span id="tpl-edit-name"></span></div>
+  <div class="alert alert-info">🔹 ID шаблона: <code id="tpl-edit-id"></code></div>
+  <div class="form-row">
+    <label class="form-label">Название шаблона *</label>
+    <input type="text" class="form-input" id="edit-name">
+  </div>
+  <div class="form-row">
+    <label class="form-label">Описание для пользователя (НЕ включается в промпт)</label>
+    <textarea class="form-textarea" id="edit-info"></textarea>
+  </div>
+  <div class="form-row">
+    <label class="form-label">Описание промпта (для модели) *</label>
+    <textarea class="form-textarea" id="edit-desc"></textarea>
+  </div>
+  <div class="form-row">
+    <label class="form-label">Системный промпт (опционально)</label>
+    <textarea class="form-textarea" id="edit-system"></textarea>
+  </div>
+  <div class="form-row">
+    <label class="form-label">Правила извлечения (по одному на строку)</label>
+    <textarea class="form-textarea" id="edit-rules"></textarea>
+  </div>
+  <div class="divider"></div>
+  <h4>📋 Поля для извлечения</h4>
+  <div id="edit-fields"></div>
+  <div class="btn-row mt-1">
+    <button class="btn" id="add-field-btn">➕ Добавить поле</button>
+  </div>
+  <div class="divider"></div>
+  <div class="btn-row">
+    <button class="btn btn-primary" id="save-tpl-btn">💾 Сохранить шаблон</button>
+    <button class="btn btn-danger" id="delete-tpl-btn">🗑️ Удалить шаблон</button>
+    <button class="btn" id="cancel-edit-btn">Отмена</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      throw new Error(`HTTP ${r.status} на ${url}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  let allTemplates = [];
+  let editingId = null;
+
+  async function load() {
+    try {
+      const d = await fetchJSON("/llm/templates/api/list");
+      allTemplates = d.templates || [];
+      render();
+    } catch (e) {
+      toast("Не удалось загрузить шаблоны: " + e.message, "error");
+    }
+  }
+
+  function render() {
+    const q = document.getElementById("tpl-search").value.toLowerCase();
+    const sort = document.getElementById("tpl-sort").value;
+    let list = allTemplates.filter(t => t.name.toLowerCase().includes(q) || (t.info_prompt || "").toLowerCase().includes(q));
+    if (sort === "name-asc") list.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sort === "name-desc") list.sort((a, b) => b.name.localeCompare(a.name));
+    else if (sort === "fields-desc") list.sort((a, b) => b.fields_count - a.fields_count);
+    document.getElementById("tpl-count").textContent = list.length;
+    const box = document.getElementById("tpl-list");
+    if (!list.length) {
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Шаблоны не найдены</div></div>';
+      return;
+    }
+    box.innerHTML = list.map(t => {
+      const status = t.fields_count === 0 ? { icon: "⚠️", text: "Пустой", cls: "badge-warn" } :
+                     t.fields_count < 5 ? { icon: "📄", text: "Простой", cls: "badge-info" } :
+                     { icon: "📊", text: "Сложный", cls: "badge-success" };
+      return `
+        <div class="template-card">
+          <div class="tc-header">
+            <div>
+              <div class="tc-name">${escapeHtml(t.name)}</div>
+              <div class="tc-id">${t.id}</div>
+            </div>
+            <span class="${status.cls}">${status.icon} ${status.text} · ${t.fields_count} полей</span>
+          </div>
+          <div class="tc-desc">${escapeHtml((t.info_prompt || "").slice(0, 120) || "Нет описания")}</div>
+          <div class="tc-actions">
+            <button class="btn btn-sm btn-primary" data-edit="${t.id}">✏️ Редактировать</button>
+            <button class="btn btn-sm" data-overview="${t.id}">👁️ Обзор</button>
+            <button class="btn btn-sm btn-danger" data-delete="${t.id}">🗑️ Удалить</button>
+          </div>
+        </div>`;
+    }).join("");
+    box.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => startEdit(b.dataset.edit)));
+    box.querySelectorAll("[data-overview]").forEach(b => b.addEventListener("click", () => showOverview(b.dataset.overview)));
+    box.querySelectorAll("[data-delete]").forEach(b => b.addEventListener("click", () => delTemplate(b.dataset.delete)));
+  }
+  document.getElementById("tpl-search").addEventListener("input", render);
+  document.getElementById("tpl-sort").addEventListener("change", render);
+
+  document.getElementById("new-create-btn").addEventListener("click", async () => {
+    const name = document.getElementById("new-name").value.trim();
+    if (!name) { toast("Введите название", "warn"); return; }
+    const info = document.getElementById("new-info").value;
+    const id = name.toLowerCase().replace(/\s+/g, "_").replace(/[()]/g, "");
+    try {
+      const d = await fetchJSON(`/llm/templates/api/save/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, info_prompt: info, description: "", system_prompt: "", rules: "", fields: [] }),
+      });
+      if (d.ok) { toast("Шаблон создан", "success"); document.getElementById("new-name").value = ""; document.getElementById("new-info").value = ""; load(); }
+      else toast(d.error || "Ошибка", "error");
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  });
+
+  async function startEdit(tid) {
+    try {
+      const d = await fetchJSON(`/llm/templates/api/get/${encodeURIComponent(tid)}`);
+      if (d.error) { toast(d.error, "error"); return; }
+      const t = d.template;
+      editingId = tid;
+      document.getElementById("tpl-edit-name").textContent = t.name;
+      document.getElementById("tpl-edit-id").textContent = tid;
+      document.getElementById("edit-name").value = t.name || "";
+      document.getElementById("edit-info").value = t.info_prompt || "";
+      document.getElementById("edit-desc").value = t.description || "";
+      document.getElementById("edit-system").value = t.system_prompt || "";
+      document.getElementById("edit-rules").value = t.rules || "";
+      renderFields(t.fields || []);
+      document.getElementById("tpl-editor-card").style.display = "block";
+      document.getElementById("tpl-editor-card").scrollIntoView({ behavior: "smooth" });
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  }
+
+  function renderFields(fields) {
+    const box = document.getElementById("edit-fields");
+    if (!fields.length) { box.innerHTML = '<div class="muted small">Нет полей. Нажмите "Добавить поле".</div>'; box._fields = []; return; }
+    box.innerHTML = fields.map((f, i) => `
+      <div class="cols-2-7-1 mb-1" data-field-idx="${i}">
+        <input type="text" class="form-input" data-fname="${i}" value="${escapeHtml(f.name || "")}" placeholder="field_name">
+        <input type="text" class="form-input" data-fdesc="${i}" value="${escapeHtml(f.description || "")}" placeholder="что извлечь">
+        <button class="btn btn-danger btn-sm" data-fdel="${i}">🗑️</button>
+      </div>
+    `).join("");
+    box.querySelectorAll("[data-fdel]").forEach(b => b.addEventListener("click", () => {
+      const idx = parseInt(b.dataset.fdel);
+      fields.splice(idx, 1);
+      renderFields(fields);
+    }));
+    box._fields = fields;
+  }
+
+  document.getElementById("add-field-btn").addEventListener("click", () => {
+    const box = document.getElementById("edit-fields");
+    let fields = box._fields || [];
+    fields.push({ name: "", description: "" });
+    renderFields(fields);
+  });
+
+  document.getElementById("save-tpl-btn").addEventListener("click", async () => {
+    if (!editingId) return;
+    const fields = (document.getElementById("edit-fields")._fields || []).map((f, i) => ({
+      name: document.querySelector(`[data-fname="${i}"]`)?.value || f.name,
+      description: document.querySelector(`[data-fdesc="${i}"]`)?.value || f.description,
+    })).filter(f => f.name);
+    try {
+      const d = await fetchJSON(`/llm/templates/api/save/${encodeURIComponent(editingId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("edit-name").value,
+          info_prompt: document.getElementById("edit-info").value,
+          description: document.getElementById("edit-desc").value,
+          system_prompt: document.getElementById("edit-system").value,
+          rules: document.getElementById("edit-rules").value,
+          fields,
+        }),
+      });
+      if (d.ok) { toast("Шаблон сохранён", "success"); load(); document.getElementById("tpl-editor-card").style.display = "none"; }
+      else toast(d.error || "Ошибка", "error");
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  });
+
+  document.getElementById("delete-tpl-btn").addEventListener("click", async () => {
+    if (!editingId) return;
+    if (!confirm("Удалить шаблон " + editingId + "?")) return;
+    try {
+      const d = await fetchJSON(`/llm/templates/api/delete/${encodeURIComponent(editingId)}`, { method: "POST" });
+      if (d.ok) { toast("Шаблон удалён", "success"); document.getElementById("tpl-editor-card").style.display = "none"; load(); }
+      else toast(d.error || "Ошибка", "error");
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  });
+
+  document.getElementById("cancel-edit-btn").addEventListener("click", () => {
+    document.getElementById("tpl-editor-card").style.display = "none";
+  });
+
+  async function showOverview(tid) {
+    try {
+      const d = await fetchJSON(`/llm/templates/api/get/${encodeURIComponent(tid)}`);
+      const t = d.template;
+      const fieldsHtml = (t.fields || []).map(f => `<div class="card-row"><strong>${escapeHtml(f.name)}</strong><span class="muted small">${escapeHtml(f.description || "")}</span></div>`).join("");
+      openModal(`Шаблон: ${t.name}`, `
+        <div class="card-row"><span class="muted">ID</span><code>${tid}</code></div>
+        <div class="card-row"><span class="muted">Описание для пользователя</span><span>${escapeHtml(t.info_prompt || "—")}</span></div>
+        <div class="card-row"><span class="muted">Полей</span><span>${(t.fields || []).length}</span></div>
+        <div class="divider"></div>
+        <h4>Поля</h4>
+        ${fieldsHtml || '<div class="muted small">Нет полей</div>'}
+      `, '<button class="btn" onclick="closeModal()">Закрыть</button>');
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  }
+
+  async function delTemplate(tid) {
+    if (!confirm("Удалить шаблон " + tid + "?")) return;
+    try {
+      const d = await fetchJSON(`/llm/templates/api/delete/${encodeURIComponent(tid)}`, { method: "POST" });
+      if (d.ok) { toast("Удалено", "success"); load(); }
+      else toast(d.error || "Ошибка", "error");
+    } catch (e) { toast("Ошибка: " + e.message, "error"); }
+  }
+
+  // Автозапуск после готовности DOM
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", load);
+  } else {
+    load();
+  }
+})();
+</script>

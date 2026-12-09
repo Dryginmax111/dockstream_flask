@@ -1,0 +1,371 @@
+{# /llm/start — vLLM start/stop / status #}
+
+<div class="card">
+  <div class="card-title">⚡ Состояние LM-модели</div>
+  <div class="card-row">
+    <span id="status-text" class="badge">— загрузка... —</span>
+    <span id="status-model" class="muted small"></span>
+  </div>
+  <div class="btn-row mt-1">
+    <button class="btn btn-sm" id="debug-btn">🔎 Диагностика (GPU / порт / stderr)</button>
+  </div>
+  <div id="debug-out" class="mt-1"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">🖥️ Информация о GPU</div>
+  <div id="gpu-summary">— загрузка... —</div>
+</div>
+
+{% if not local_mode_available %}
+<div class="alert alert-warn">
+  <span class="alert-icon">⚠️</span>
+  <div class="alert-text">
+    Локальный режим недоступен (vLLM не установлен). Доступна только обработка через GigaChat.
+    <a href="{{ url_for('llm.page', path='gigachat') }}" class="btn btn-sm btn-primary mt-1">Перейти к GigaChat →</a>
+  </div>
+</div>
+{% endif %}
+
+{% if local_mode_available %}
+<div class="card">
+  <div class="card-title">🚀 Запуск модели</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">Выберите модель для запуска:</label>
+      <select class="form-select" id="model-select">
+        <option value="">— загрузка... —</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="launch-btn" disabled>🚀 Запустить</button>
+    </div>
+  </div>
+
+  <div id="models-debug" class="small muted mt-1"></div>
+
+  <div id="launch-progress" style="display:none" class="mt-2">
+    <div class="progress"><div class="progress-bar" id="launch-bar" style="width: 0%"></div></div>
+    <div class="small muted mt-1" id="launch-status">Запуск...</div>
+    <div class="small muted mt-1" id="launch-gpu"></div>
+    <div id="launch-log" class="log-container mt-2"></div>
+    <div class="btn-row mt-1">
+      <button class="btn btn-danger" id="launch-cancel">⏹️ Отменить</button>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+  <div class="btn-row">
+    <button class="btn" id="refresh-status-btn" style="width: 48%">🔄 Обновить статус</button>
+    <button class="btn btn-danger" id="stop-btn" style="width: 48%" disabled>⏹️ Остановить</button>
+  </div>
+</div>
+
+
+<div class="card">
+  <div class="card-title">🧪 Тестирование и отладка</div>
+  <div class="btn-row">
+    <button class="btn" id="test-vllm-btn" style="width: 30%">🔧 Тест vLLM</button>
+    <button class="btn" id="check-gpu-btn" style="width: 30%" >📊 Проверить GPU</button>
+    <button class="btn" id="cleanup-gpu-btn" style="width: 30%">🧹 Очистить память</button>
+  </div>
+  <div id="test-result" class="mt-1"></div>
+</div>
+{% endif %}
+
+<script>
+(function() {
+  function $id(x) { return document.getElementById(x); }
+
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(function () { return ""; });
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  let currentJobId = null;
+
+  async function refreshStatus() {
+    const t = $id("status-text");
+    const m = $id("status-model");
+    const sb = $id("stop-btn");
+    try {
+      const d = await fetchJSON("/llm/start/api/status");
+      const labels = {
+        idle: "🟡 Ожидание",
+        starting: "🟡 Запуск...",
+        loading: "🟡 Загрузка...",
+        server_ready: "🟢 Сервер готов",
+        ready: "🟢 Модель активна",
+        error: "🔴 Ошибка",
+        disabled: "⚪ Отключено"
+      };
+      if (t) {
+        t.textContent = labels[d.status] || d.status || "?";
+        t.className = "badge " + (
+          d.status === "ready" ? "badge-success" :
+          d.status === "error" ? "badge-error" :
+          (d.status === "idle" || d.status === "disabled") ? "" : "badge-warn"
+        );
+      }
+      if (m) m.textContent = d.model_name ? "Модель: " + d.model_name : "";
+      if (sb) sb.disabled = !["ready", "server_ready", "loading", "starting"].includes(d.status);
+    } catch (e) {
+      if (t) t.textContent = "❌ " + e.message;
+    }
+  }
+
+  async function loadModels() {
+    const ms = $id("model-select");
+    const lb = $id("launch-btn");
+    const dbg = $id("models-debug");
+    if (!ms) return;
+    ms.innerHTML = '<option value="">— загрузка... —</option>';
+    try {
+      const d = await fetchJSON("/llm/start/api/models");
+      const models = Array.isArray(d.models) ? d.models : [];
+      if (!models.length) {
+        ms.innerHTML = '<option value="">— нет моделей —</option>';
+        if (dbg) {
+          const diag = d.diagnostics || {};
+          let msg = "Модели не найдены. MODELS_DIR=" + (diag.models_dir || "?") +
+                    " (exists=" + diag.models_dir_exists + ")";
+          if (diag.get_qwen_models_error) msg += " · get_qwen_models: " + diag.get_qwen_models_error;
+          if (Array.isArray(diag.dirs_with_config) && diag.dirs_with_config.length) {
+            msg += " · папки с config.json: " + diag.dirs_with_config.slice(0, 5).join(", ");
+          }
+          dbg.textContent = msg;
+        }
+        return;
+      }
+      ms.innerHTML = models.map(function (mm) {
+        return '<option value="' + escapeHtml(mm.path) + '">' + escapeHtml(mm.name) + "</option>";
+      }).join("");
+      if (lb) lb.disabled = false;
+      if (dbg) dbg.textContent = "Найдено моделей: " + models.length;
+    } catch (e) {
+      ms.innerHTML = '<option value="">— ошибка загрузки —</option>';
+      if (dbg) dbg.textContent = "Ошибка: " + e.message;
+      if (typeof toast === "function") toast("Модели: " + e.message, "error");
+    }
+  }
+
+  async function loadGpuSummary() {
+    const box = $id("gpu-summary");
+    if (!box) return;
+    try {
+      const d = await fetchJSON("/llm/start/api/gpu-summary");
+      if (!d.detected) {
+        box.innerHTML = '<div class="alert alert-warn"><div class="alert-text">⚠️ GPU не обнаружены.</div></div>';
+        return;
+      }
+      let html = '<div class="stat-grid">' +
+        '<div class="stat-tile accent"><div class="stat-value">' + d.gpu_count + '</div><div class="stat-label">GPU</div></div>' +
+        '<div class="stat-tile"><div class="stat-value">' + (d.total_memory_gb || 0).toFixed(1) + ' ГБ</div><div class="stat-label">Память</div></div>' +
+        '<div class="stat-tile"><div class="stat-value">' + (d.recommended_config || "default") + '</div><div class="stat-label">Конфиг</div></div>' +
+        '</div>';
+      if (d.gpu_types) {
+        Object.keys(d.gpu_types).forEach(function (type) {
+          const gpus = d.gpu_types[type];
+          html += '<div class="card-title">🔹 ' + escapeHtml(type) + ' (' + gpus.length + ' шт.)</div>';
+          gpus.forEach(function (gpu) {
+            const used = ((gpu.memory_total_gb || 0) - (gpu.memory_free_gb || 0)).toFixed(1);
+            const total = (gpu.memory_total_gb || 0).toFixed(0);
+            html += '<div class="card-row"><div>' + escapeHtml(gpu.name) + '</div>' +
+                    '<div><span class="badge">' + used + ' / ' + total + ' ГБ</span></div></div>';
+          });
+        });
+      }
+      box.innerHTML = html;
+    } catch (e) {
+      box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + '</div>';
+    }
+  }
+
+  function bindLaunch() {
+    const ms = $id("model-select");
+    const lb = $id("launch-btn");
+    const sb = $id("stop-btn");
+    const rb = $id("refresh-status-btn");
+    const lp = $id("launch-progress");
+    const bar = $id("launch-bar");
+    const st = $id("launch-status");
+    const gpu = $id("launch-gpu");
+    const log = $id("launch-log");
+    const cancel = $id("launch-cancel");
+    if (!ms || !lb || !lp) return;
+
+    lb.addEventListener("click", async function () {
+      if (!ms.value) return;
+      lp.style.display = "block";
+      lb.disabled = true;
+      bar.style.width = "0%";
+      st.textContent = "Запуск...";
+      if (gpu) gpu.textContent = "";
+      if (log) log.innerHTML = "";
+      try {
+        const r = await fetch(withBase("/llm/start/api/launch"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model_path: ms.value })
+        });
+        const d = await r.json();
+        if (!r.ok || d.error) {
+          toast(d.error || ("HTTP " + r.status), "error", 8000);
+          lb.disabled = false;
+          return;
+        }
+        (d.warnings || []).forEach(function (w) { toast("⚠️ " + w, "warn", 8000); });
+        currentJobId = d.job_id;
+        pollJob(d.job_id, {
+          interval: 1500,
+          onUpdate: function (j) {
+            bar.style.width = Math.round(j.progress * 100) + "%";
+            st.textContent = j.status_text || j.status;
+            if (gpu && Array.isArray(j.logs)) {
+              const g = j.logs.slice(-20).reverse().find(function (l) {
+                return (l.msg || "").indexOf("GPU:") === 0;
+              });
+              if (g) gpu.textContent = g.msg;
+            }
+          },
+          onLog: function (lines) {
+            if (!log) return;
+            lines.forEach(function (l) {
+              log.insertAdjacentHTML("beforeend", renderLogLine(l));
+            });
+          },
+          onDone: function (j) {
+            if (j.status === "done") {
+              st.textContent = "✅ " + (j.status_text || "Готово");
+              toast("Модель запущена", "success");
+            } else if (j.status === "cancelled") {
+              st.textContent = "⏹️ Отменено";
+            } else {
+              st.textContent = "❌ " + (j.error || j.status_text);
+              toast(j.error || j.status_text, "error", 10000);
+            }
+            lb.disabled = false;
+            refreshStatus();
+          }
+        });
+      } catch (e) {
+        toast("Ошибка: " + e.message, "error");
+        lb.disabled = false;
+      }
+    });
+
+    if (cancel) {
+      cancel.addEventListener("click", function () {
+        if (currentJobId) fetch(withBase("/api/job/" + currentJobId), { method: "DELETE" });
+      });
+    }
+    if (sb) {
+      sb.addEventListener("click", async function () {
+        if (!confirm("Остановить модель?")) return;
+        showLoading("Остановка...");
+        try {
+          const r = await fetch(withBase("/llm/start/api/stop"), { method: "POST" });
+          const d = await r.json();
+          hideLoading();
+          toast(d.message || (d.success ? "Остановлено" : "Ошибка"), d.success ? "success" : "error");
+          refreshStatus();
+        } catch (e) {
+          hideLoading();
+          toast("Ошибка: " + e.message, "error");
+        }
+      });
+    }
+    if (rb) rb.addEventListener("click", refreshStatus);
+
+    const t1 = $id("test-vllm-btn");
+    if (t1) t1.addEventListener("click", async function () {
+      const box = $id("test-result");
+      box.innerHTML = '<div class="alert alert-info"><span class="spinner"></span> Тест...</div>';
+      try {
+        const d = await fetchJSON("/llm/start/api/status");
+        box.innerHTML = d.vllm_running
+          ? '<div class="alert alert-success">✅ vLLM работает. Модель: ' + escapeHtml(d.model_name || "?") + "</div>"
+          : '<div class="alert alert-error">❌ vLLM не отвечает</div>';
+      } catch (e) {
+        box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + "</div>";
+      }
+    });
+
+    const t2 = $id("check-gpu-btn");
+    if (t2) t2.addEventListener("click", async function () {
+      const box = $id("test-result");
+      box.innerHTML = '<div class="alert alert-info"><span class="spinner"></span> GPU...</div>';
+      try {
+        const d = await fetchJSON("/llm/start/api/gpu-summary");
+        box.innerHTML = d.detected
+          ? '<div class="alert alert-success">✅ ' + d.gpu_count + " GPU, " + (d.total_memory_gb || 0).toFixed(1) + " ГБ</div>"
+          : '<div class="alert alert-warn">⚠️ GPU не обнаружены</div>';
+      } catch (e) {
+        box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + "</div>";
+      }
+    });
+
+    const t3 = $id("cleanup-gpu-btn");
+    if (t3) t3.addEventListener("click", async function () {
+      const box = $id("test-result");
+      box.innerHTML = '<div class="alert alert-info"><span class="spinner"></span> Очистка...</div>';
+      try {
+        const r = await fetch(withBase("/llm/start/api/stop"), { method: "POST" });
+        const d = await r.json();
+        box.innerHTML = '<div class="alert alert-success">✅ ' + escapeHtml(d.message || "Очищено") + "</div>";
+      } catch (e) {
+        box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + "</div>";
+      }
+    });
+  }
+
+  function bindDebug() {
+    const btn = $id("debug-btn");
+    if (!btn) return;
+    btn.addEventListener("click", async function () {
+      const box = $id("debug-out");
+      if (!box) return;
+      box.innerHTML = '<div class="alert alert-info"><span class="spinner"></span> Опрос...</div>';
+      try {
+        const d = await fetchJSON("/llm/start/api/debug");
+        let prefix = "";
+        const c = d.cv2_check || {};
+        if (c.ok === false) {
+          prefix = '<div class="alert alert-error"><strong>❌ cv2 (OpenCV) не работает — vLLM не запустится</strong><br>' +
+                   escapeHtml(c.hint || "Переустановите opencv-python-headless") +
+                   (c.stderr ? '<pre style="white-space:pre-wrap;font-size:11px;margin:8px 0 0">' + escapeHtml(c.stderr.slice(0, 800)) + '</pre>' : '') +
+                   '</div>';
+        } else if (c.ok === true) {
+          prefix = '<div class="alert alert-success">✅ cv2 OK: ' + escapeHtml(c.version || "?") +
+                   (c.headless_hint ? " (headless)" : " ⚠️ GUI-вариант — может упасть") + '</div>';
+        }
+        box.innerHTML = prefix +
+          '<div class="alert alert-info"><pre style="white-space:pre-wrap;font-family:var(--font-mono);font-size:11px;margin:0">' +
+          escapeHtml(JSON.stringify(d, null, 2)) + "</pre></div>";
+      } catch (e) {
+        box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + "</div>";
+      }
+    });
+  }
+
+  function boot() {
+    bindDebug();
+    refreshStatus();
+    if ($id("model-select")) loadModels();
+    if ($id("gpu-summary")) loadGpuSummary();
+    if ($id("launch-btn")) bindLaunch();
+    setInterval(refreshStatus, 5000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

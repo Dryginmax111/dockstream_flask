@@ -1,0 +1,321 @@
+{# /llm/entity-local — Qwen local entity extraction #}
+{% if not local_mode_available %}
+<div class="alert alert-warn">
+  <span class="alert-icon">⚠️</span>
+  <div class="alert-text">Извлечение сущностей локальной моделью требует запущенной vLLM (Qwen). Текущий режим — только GigaChat.</div>
+</div>
+{% else %}
+<div class="card">
+  <div class="card-title">📁 Выбор DataFrame</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">Выберите DataFrame</label>
+      <select class="form-select" id="feather-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="load-btn" disabled>🔍 Загрузить данные</button>
+    </div>
+  </div>
+  <div id="load-info" class="alert alert-info" style="display:none"></div>
+</div>
+
+<div id="preview-card" class="card" style="display:none">
+  <div class="card-title">📋 Предпросмотр данных</div>
+  <div class="table-wrap" style="max-height:400px; overflow:auto">
+    <table class="data-table" id="preview-table">
+      <thead><tr id="preview-head"></tr></thead>
+      <tbody id="preview-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">📋 Выбор шаблона</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">ВЫБЕРИТЕ ШАБЛОН</label>
+      <select class="form-select" id="template-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="apply-btn">✅ Применить шаблон</button>
+    </div>
+  </div>
+  <div id="template-info" class="alert alert-info" style="display:none"></div>
+</div>
+
+<div class="collapsible">
+  <div class="collapsible-header"><span>⚙️ Настройки шаблона промпта</span><span class="chevron">▶</span></div>
+  <div class="collapsible-body">
+    <div class="form-row"><label class="form-label">Описание промпта (для модели)</label><textarea class="form-textarea" id="t-desc"></textarea></div>
+    <div class="form-row"><label class="form-label">Системный промпт (опционально)</label><textarea class="form-textarea" id="t-system"></textarea></div>
+    <div class="form-row"><label class="form-label">Правила извлечения (по одному на строку)</label><textarea class="form-textarea" id="t-rules"></textarea></div>
+    <h4>📋 Поля для извлечения</h4>
+    <div id="t-fields"></div>
+    <button class="btn btn-sm mt-1" id="t-add-field">➕ Добавить поле</button>
+  </div>
+</div>
+
+<div class="collapsible">
+  <div class="collapsible-header"><span>💾 Настройки сохранения прогресса</span><span class="chevron">▶</span></div>
+  <div class="collapsible-body">
+    <label class="form-checkbox"><input type="checkbox" id="enable-ckpt" checked><label for="enable-ckpt">Включить чекпоинты</label></label>
+    <label class="form-checkbox mt-1"><input type="checkbox" id="save-partial" checked><label for="save-partial">Сохранять промежуточные результаты</label></label>
+  </div>
+</div>
+
+<div class="card">
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="process-btn" disabled>🚀 Начать обработку</button>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="reset-progress-btn">🔄 Сбросить прогресс</button>
+    </div>
+  </div>
+</div>
+
+<div id="process-box" style="display:none" class="card">
+  <div class="card-title"><span class="live-dot running"></span> <span id="proc-status">Обработка...</span></div>
+  <div class="progress mt-1"><div class="progress-bar" id="proc-bar" style="width: 0%"></div></div>
+  <div id="proc-log" class="log-container mt-2"></div>
+  <div class="btn-row mt-1"><button class="btn btn-danger" id="proc-cancel">⏹️ Остановить</button></div>
+</div>
+
+<div id="result-box" style="display:none" class="card">
+  <div class="card-title">📋 Результаты</div>
+  <div id="result-stats" class="stat-grid"></div>
+  <div class="btn-row mt-1">
+    <a class="btn btn-primary" id="dl-excel" href="#">📥 Скачать Excel</a>
+    <a class="btn" id="dl-csv" href="#">📄 Скачать CSV</a>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[entity-local] fetch error", url, r.status, txt.slice(0, 300));
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("feather-select");
+  const ts = document.getElementById("template-select");
+  const LS_KEY = "docstream_entity_local_job";
+  let currentFeather = null;
+  let currentTemplate = null;
+  let allTemplates = [];
+  let currentJobId = null;
+
+  async function loadFeatherList() {
+    try {
+      const d = await fetchJSON("/llm/api/feather-files");
+      const files = Array.isArray(d.files) ? d.files : [];
+      fs.innerHTML = files.map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ)</option>`).join("") || '<option value="">— нет файлов —</option>';
+      document.getElementById("load-btn").disabled = !files.length;
+    } catch (e) { toast("Не удалось загрузить список: " + e.message, "error"); }
+  }
+  async function loadTemplates() {
+    try {
+      const d = await fetchJSON("/llm/templates/api/list");
+      allTemplates = d.templates || [];
+      ts.innerHTML = allTemplates.map(t => `<option value="${t.id}">${t.name}</option>`).join("") || '<option value="">— нет шаблонов —</option>';
+    } catch (e) { toast("Не удалось загрузить шаблоны: " + e.message, "error"); }
+  }
+
+  // ─────────── CROSS-TAB RESUME ───────────
+  function attachToJob(jobId) {
+    currentJobId = jobId;
+    sessionStorage.setItem(LS_KEY, jobId);
+    document.getElementById("process-box").style.display = "block";
+    document.getElementById("proc-log").innerHTML = "";
+    document.getElementById("proc-bar").style.width = "0%";
+    document.getElementById("proc-status").textContent = "♻️ Восстановление...";
+    pollJob(jobId, {
+      interval: 1500,
+      onUpdate: (j) => {
+        document.getElementById("proc-bar").style.width = Math.round(j.progress * 100) + "%";
+        document.getElementById("proc-status").textContent = j.status_text;
+      },
+      onLog: (lines) => lines.forEach(l => document.getElementById("proc-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+      onDone: (j) => {
+        sessionStorage.removeItem(LS_KEY);
+        if (j.status === "done") toast("✅ Извлечение завершено", "success");
+        else if (j.status === "cancelled") toast("⏹️ Отменено", "warn");
+        else toast("❌ " + (j.error || j.status_text), "error");
+      }
+    });
+  }
+
+  async function resumeIfActive() {
+    const stored = sessionStorage.getItem(LS_KEY);
+    if (stored) {
+      try {
+        const r = await fetch(withBase("/api/job/" + stored));
+        if (r.ok) {
+          const j = await r.json();
+          if (["running", "pending"].includes(j.status)) {
+            attachToJob(stored);
+            return;
+          }
+        }
+      } catch (e) {}
+      sessionStorage.removeItem(LS_KEY);
+    }
+    try {
+      const d = await fetchJSON("/api/jobs?kind=entity_local&status=running");
+      if (d.jobs && d.jobs.length) attachToJob(d.jobs[0].id);
+    } catch (e) {}
+  }
+  // ─────────── /CROSS-TAB RESUME ───────────
+
+  function bindUI() {
+    document.getElementById("load-btn").addEventListener("click", async () => {
+      if (!fs.value) return;
+      showLoading("Загрузка...");
+      try {
+        const d = await fetchJSON("/llm/entity-local/api/load-feather", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: fs.value }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentFeather = fs.value;
+        document.getElementById("load-info").style.display = "flex";
+        document.getElementById("load-info").innerHTML = "✅ Загружено " + d.rows + " документов, " + d.columns.length + " колонок";
+        document.getElementById("preview-card").style.display = "block";
+        document.getElementById("preview-head").innerHTML = d.columns.map(c => "<th>" + c + "</th>").join("");
+        document.getElementById("preview-body").innerHTML = d.preview.map(row => "<tr>" + d.columns.map(c => "<td>" + escapeHtml(row[c] === null || row[c] === undefined ? "" : String(row[c])) + "</td>").join("") + "</tr>").join("");
+        document.getElementById("process-btn").disabled = false;
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      finally { hideLoading(); }
+    });
+
+    document.getElementById("apply-btn").addEventListener("click", () => {
+      if (!ts.value) return;
+      currentTemplate = allTemplates.find(t => t.id === ts.value);
+      if (!currentTemplate) return;
+      document.getElementById("template-info").style.display = "flex";
+      document.getElementById("template-info").innerHTML = "✅ Применён шаблон: <strong>" + escapeHtml(currentTemplate.name) + "</strong>";
+      document.getElementById("t-desc").value = currentTemplate.description || "";
+      document.getElementById("t-system").value = currentTemplate.system_prompt || "";
+      document.getElementById("t-rules").value = currentTemplate.rules || "";
+      renderFields(currentTemplate.fields || []);
+    });
+
+    document.getElementById("process-btn").addEventListener("click", async () => {
+      if (!currentFeather || !ts.value) { toast("Загрузите DataFrame и выберите шаблон", "warn"); return; }
+      const fields = (document.getElementById("t-fields")._fields || []).map((f, i) => ({
+        name: document.querySelector(`[data-fname="${i}"]`)?.value || f.name,
+        description: document.querySelector(`[data-fdesc="${i}"]`)?.value || f.description,
+      })).filter(f => f.name);
+      const data = {
+        feather_name: currentFeather,
+        template_id: ts.value,
+        description: document.getElementById("t-desc").value,
+        system_prompt: document.getElementById("t-system").value,
+        rules: document.getElementById("t-rules").value,
+        fields,
+        enable_checkpoint: document.getElementById("enable-ckpt").checked,
+        save_partial: document.getElementById("save-partial").checked,
+      };
+      document.getElementById("process-box").style.display = "block";
+      document.getElementById("result-box").style.display = "none";
+      document.getElementById("proc-log").innerHTML = "";
+      document.getElementById("proc-bar").style.width = "0%";
+      document.getElementById("proc-status").textContent = "Запуск...";
+      try {
+        const d = await fetchJSON("/llm/entity-local/api/start", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentJobId = d.job_id;
+        sessionStorage.setItem(LS_KEY, currentJobId);
+        pollJob(d.job_id, {
+          interval: 1500,
+          onUpdate: (j) => {
+            document.getElementById("proc-bar").style.width = Math.round(j.progress * 100) + "%";
+            document.getElementById("proc-status").textContent = j.status_text;
+          },
+          onLog: (lines) => lines.forEach(l => document.getElementById("proc-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+          onDone: (j) => {
+            sessionStorage.removeItem(LS_KEY);
+            if (j.status === "done") {
+              document.getElementById("proc-status").textContent = "✅ " + (j.status_text || "Готово");
+              if (j.result) {
+                document.getElementById("result-box").style.display = "block";
+                const s = j.result.stats || {};
+                document.getElementById("result-stats").innerHTML =
+                  '<div class="stat-tile"><div class="stat-value">' + (j.result.rows || 0) + '</div><div class="stat-label">Документов</div></div>' +
+                  '<div class="stat-tile accent"><div class="stat-value">' + (s.success || 0) + '</div><div class="stat-label">Успешно</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (s.no_json || 0) + '</div><div class="stat-label">No JSON</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (s.total_entities || 0) + '</div><div class="stat-label">Сущностей</div></div>';
+                if (j.result.excel_path) {
+                  const fname = j.result.excel_path.split("/").pop();
+                  document.getElementById("dl-excel").href = withBase("/llm/results/api/files/" + encodeURIComponent(fname) + "/download");
+                }
+              }
+            } else if (j.status === "cancelled") {
+              document.getElementById("proc-status").textContent = "⏹️ " + (j.status_text || "Прервано");
+            } else {
+              document.getElementById("proc-status").textContent = "❌ " + (j.error || j.status_text);
+            }
+          }
+        });
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("proc-cancel").addEventListener("click", () => {
+      if (currentJobId) fetch(withBase("/api/job/" + currentJobId), { method: "DELETE" });
+    });
+
+    document.getElementById("reset-progress-btn").addEventListener("click", () => {
+      toast("Прогресс сброшен", "info");
+    });
+
+    document.getElementById("t-add-field").addEventListener("click", () => {
+      const box = document.getElementById("t-fields");
+      if (!box._fields) box._fields = [];
+      box._fields.push({ name: "", description: "" });
+      renderFields(box._fields);
+    });
+  }
+
+  function renderFields(fields) {
+    const box = document.getElementById("t-fields");
+    if (!fields.length) { box.innerHTML = '<div class="muted small">Нет полей</div>'; box._fields = []; return; }
+    box._fields = fields.slice();
+    box.innerHTML = fields.map((f, i) => `
+      <div class="cols-2-7-1 mb-1" data-field-idx="${i}">
+        <input type="text" class="form-input" data-fname="${i}" value="${escapeHtml(f.name || "")}" placeholder="field_name">
+        <input type="text" class="form-input" data-fdesc="${i}" value="${escapeHtml(f.description || "")}" placeholder="что извлечь">
+        <button class="btn btn-danger btn-sm" data-fdel="${i}">🗑️</button>
+      </div>
+    `).join("");
+    box.querySelectorAll("[data-fdel]").forEach(b => b.addEventListener("click", () => {
+      box._fields.splice(parseInt(b.dataset.fdel), 1);
+      renderFields(box._fields);
+    }));
+  }
+
+  function boot() {
+    loadFeatherList();
+    loadTemplates();
+    bindUI();
+    resumeIfActive();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+{% endif %}

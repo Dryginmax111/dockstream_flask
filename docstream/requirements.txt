@@ -1,0 +1,62 @@
+# DocStream (Flask) — полный режим (с локальной LLM через vLLM)
+# ============================================================
+# Используется для запуска в Datalab, когда vLLM + torch доступны.
+# Для минимального режима (только GigaChat) — см. requirements-api.txt
+# ============================================================
+
+# --- Ядро (Flask вместо Streamlit) ---
+Flask>=2.3.0
+Werkzeug>=2.3.0
+
+# --- Jupyter-инсталлер (нужен для запуска из блокнота) ---
+ipywidgets>=7.0.0
+IPython>=7.0.0
+
+# --- Данные ---
+pandas>=2.0.0
+numpy>=1.24.0
+pyarrow>=18.1.0
+openpyxl>=3.1.0
+xlrd>=2.0.1
+
+# --- Документы ---
+PyMuPDF>=1.23.0
+python-docx>=1.0.0
+python-pptx>=0.6.21
+extract_msg>=0.45.0
+chardet>=5.0.0
+olefile>=0.46
+beautifulsoup4>=4.12.0
+patool>=1.12
+
+# --- HTTP / async ---
+requests>=2.31.0
+aiohttp>=3.9.0
+
+# --- ML utilities ---
+scikit-learn>=1.3.0
+pillow>=10.0.0
+packaging>=23.0
+psutil>=5.9.0
+
+# --- Локальная LLM (vLLM) ---
+# Эти пакеты ставятся через SberOSC pypi. Если они уже установлены
+# в образе Datalab — устанавливать не нужно.
+mistral_common==1.11.0
+xgrammar==0.2.0
+vllm==0.19.1
+torch>=2.0.0
+transformers==5.5.3
+
+# --- Доп. утилиты для OCR / сканов ---
+opencv-contrib-python-headless>=4.10.0.84
+tf_keras==2.21.0
+
+# --- Поиск / NLP (используется в manage_files.py) ---
+faiss-cpu==1.13.2
+rank_bm25==0.2.2
+razdel==0.5.0
+pymorphy3==2.0.6
+langchain-text-splitters==1.1.2
+sentence-transformers==5.4.1
+datasets==4.8.5

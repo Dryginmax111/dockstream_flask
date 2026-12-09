@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}{{ active_title }} — DocStream{% endblock %}
+
+{% block sidebar_content %}
+<div class="sidebar-meta">
+  <div>💾 Свободно: <strong id="free-gb">—</strong></div>
+</div>
+<div class="sidebar-section-header">Разделы</div>
+{% for key, label in sections %}
+<a class="menu-item {% if active_section == key %}active{% endif %}" href="{{ url_for('file_manager.page', section=key) }}">{{ label }}</a>
+{% endfor %}
+<div class="divider"></div>
+<div class="sidebar-section-header">Система</div>
+<div class="sidebar-meta">
+  <div class="tiny mono">📁 {{ cfg.BASE_PATH }}</div>
+  <div class="tiny mono">📷 {{ cfg.SCANS_BASE_PATH }}</div>
+  <div class="tiny mono">💾 {{ cfg.OUTPUT_DIR }}</div>
+  <div class="tiny mono">🔍 {{ cfg.SEARCH_BASE_PATH }}</div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title"><span class="icon">🗂️</span> {{ active_title }}</h1>
+</div>
+
+<div class="card">
+  <div class="alert alert-warn"><span class="alert-icon">⚠️</span><div class="alert-text">Внимание! Удаление файлов и папок безвозвратно.</div></div>
+
+  <div class="cols-3-1-1 mb-2">
+    <div class="form-row">
+      <label class="form-label">🔍 Поиск</label>
+      <input type="text" class="form-input" id="search-input" placeholder="Введите часть имени...">
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <select class="form-select" id="ext-filter"><option value="">Все типы</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="refresh-btn">🔄 Обновить</button>
+    </div>
+  </div>
+
+  <div class="card-row muted small">
+    <span>📊 Показано: <strong id="shown-count">0</strong> из <strong id="total-count">0</strong></span>
+    <span>Страница: <strong id="page-info">1</strong></span>
+  </div>
+
+  <div id="items-list" class="mt-2">— загрузка... —</div>
+
+  <div class="btn-row mt-2">
+    <button class="btn" id="prev-page">← Назад</button>
+    <button class="btn" id="next-page">Вперёд →</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[file-manager] fetch error", url, r.status, txt.slice(0, 300));
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  const section = "{{ active_section }}";
+  let currentPage = 1;
+  let totalItems = 0;
+
+  async function load() {
+    const q = document.getElementById("search-input").value;
+    const exts = document.getElementById("ext-filter").value;
+    let d;
+    try {
+      d = await fetchJSON("/file-manager/api/list?section=" + encodeURIComponent(section) + "&page=" + currentPage + "&q=" + encodeURIComponent(q) + "&exts=" + encodeURIComponent(exts));
+    } catch (e) {
+      document.getElementById("items-list").innerHTML =
+        '<div class="alert alert-error">❌ ' + escapeHtml(e.message) + '</div>';
+      return;
+    }
+    if (d.error) { toast(d.error, "error"); return; }
+    totalItems = d.total;
+    document.getElementById("shown-count").textContent = d.items.length;
+    document.getElementById("total-count").textContent = d.total;
+    document.getElementById("page-info").textContent = currentPage;
+    if (d.all_exts) {
+      const sel = document.getElementById("ext-filter");
+      sel.innerHTML = '<option value="">Все типы</option>' + d.all_exts.map(e => `<option value="${e}" ${e === exts ? "selected" : ""}>${e}</option>`).join("");
+    }
+    const box = document.getElementById("items-list");
+    if (!d.items.length) {
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Папка пуста</div></div>';
+      return;
+    }
+    if (d.mode === "files") {
+      box.innerHTML = d.items.map(f => `
+        <div class="file-row">
+          <span class="file-icon">${fileIcon(f.ext)}</span>
+          <div>
+            <div class="file-name">${escapeHtml(f.name)}</div>
+            <div class="tiny muted">${escapeHtml(f.relative_path || "")}</div>
+          </div>
+          <span class="file-meta">${f.size_mb} МБ · ${f.modified}</span>
+          <div class="file-actions">
+            <a class="btn-icon" href="${withBase("/file-manager/api/download?path=" + encodeURIComponent(f.path))}" title="Скачать">⬇️</a>
+            <button class="btn-icon danger" data-del="${escapeHtml(f.path)}" title="Удалить">🗑️</button>
+          </div>
+        </div>
+      `).join("");
+      box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Удалить файл " + b.dataset.del.split("/").pop() + "?")) return;
+        try {
+          const dd = await fetchJSON("/file-manager/api/delete-file", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: b.dataset.del }),
+          });
+          if (dd.ok) { toast("Удалено", "success"); load(); } else toast(dd.error, "error");
+        } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      }));
+    } else if (d.mode === "folders") {
+      box.innerHTML = d.items.map(f => `
+        <div class="folder-row">
+          <span class="folder-icon">${folderIcon(f)}</span>
+          <div class="folder-info">
+            <div class="folder-name">${escapeHtml(f.name)}</div>
+            <div class="folder-meta">📄 ${f.file_count} файлов · 📏 ${f.size_mb} МБ · 📅 ${f.modified}</div>
+          </div>
+          <div class="file-actions">
+            <button class="btn-icon danger" data-delfolder="${escapeHtml(f.path)}" title="Удалить">🗑️</button>
+          </div>
+        </div>
+      `).join("");
+      box.querySelectorAll("[data-delfolder]").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Удалить папку " + b.dataset.delfolder.split("/").pop() + " со всем содержимым?")) return;
+        try {
+          const dd = await fetchJSON("/file-manager/api/delete-folder", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: b.dataset.delfolder }),
+          });
+          if (dd.ok) { toast("Папка удалена", "success"); load(); } else toast(dd.error, "error");
+        } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      }));
+    }
+  }
+
+  function fileIcon(ext) {
+    const map = {".pdf":"📕",".xlsx":"📊",".xls":"📊",".csv":"📋",".feather":"🐦",".json":"⚙️",".txt":"📝",".zip":"📦",".docx":"📄",".doc":"📄",".pptx":"📽️",".msg":"✉️",".jpg":"🖼️",".png":"🖼️"};
+    return map[ext] || "📄";
+  }
+  function folderIcon(f) {
+    if (f.file_count === 0) return "📂";
+    if (f.file_count > 50) return "🗂️";
+    if (f.size_mb > 100) return "💾";
+    return "📁";
+  }
+
+  document.getElementById("refresh-btn").addEventListener("click", load);
+  document.getElementById("search-input").addEventListener("input", () => { currentPage = 1; load(); });
+  document.getElementById("ext-filter").addEventListener("change", () => { currentPage = 1; load(); });
+  document.getElementById("prev-page").addEventListener("click", () => { if (currentPage > 1) { currentPage--; load(); } });
+  document.getElementById("next-page").addEventListener("click", () => { if (currentPage * 50 < totalItems) { currentPage++; load(); } });
+
+  function boot() {
+    load();
+    fetch(withBase("/api/disk-free")).then(r => r.ok ? r.json() : null).then(d => {
+      const el = document.getElementById("free-gb");
+      if (el && d && typeof d.free_gb === "number") el.textContent = d.free_gb.toFixed(1) + " ГБ";
+    }).catch(() => {});
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+{% endblock %}
