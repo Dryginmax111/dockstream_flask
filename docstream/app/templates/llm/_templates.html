@@ -1,4 +1,4 @@
-{# /llm/templates — manage + edit prompt templates #}
+{# /llm/templates — manage + edit prompt templates (фича 8: красивые карточки + JSON-редактор) #}
 <div class="card">
   <div class="card-title">➕ Создать новый шаблон</div>
   <div class="cols-2-1">
@@ -59,15 +59,37 @@
     <label class="form-label">Правила извлечения (по одному на строку)</label>
     <textarea class="form-textarea" id="edit-rules"></textarea>
   </div>
+
   <div class="divider"></div>
   <h4>📋 Поля для извлечения</h4>
   <div id="edit-fields"></div>
   <div class="btn-row mt-1">
     <button class="btn" id="add-field-btn">➕ Добавить поле</button>
   </div>
+
+  {# ═══ ФИЧА 8: JSON-редактор произвольных полей (extra_fields) ═══ #}
+  <div class="divider"></div>
+  <h4>⚙️ Дополнительные JSON-поля <span class="badge badge-info tiny">(extra_fields)</span></h4>
+  <div class="muted small mb-2">Произвольные пары ключ-значение, которые сохраняются в шаблон и могут использоваться промптом. Типы: string / number / boolean.</div>
+  <div id="edit-extra-fields"></div>
+  <div class="json-field-add">
+    <select class="form-select" id="extra-field-type">
+      <option value="string">string</option>
+      <option value="number">number</option>
+      <option value="boolean">boolean</option>
+    </select>
+    <input type="text" class="form-input" id="extra-field-key" placeholder="new_field_name">
+    <button class="btn btn-primary" id="add-extra-field-btn">➕ Добавить</button>
+  </div>
+
+  <div class="divider"></div>
+  <h4>👁️ Предпросмотр JSON</h4>
+  <div class="json-preview" id="json-preview">—</div>
+
   <div class="divider"></div>
   <div class="btn-row">
     <button class="btn btn-primary" id="save-tpl-btn">💾 Сохранить шаблон</button>
+    <button class="btn" id="preview-json-btn">👁️ Обновить предпросмотр</button>
     <button class="btn btn-danger" id="delete-tpl-btn">🗑️ Удалить шаблон</button>
     <button class="btn" id="cancel-edit-btn">Отмена</button>
   </div>
@@ -86,6 +108,7 @@
 
   let allTemplates = [];
   let editingId = null;
+  let extraFields = {};  // {key: {type, value}}
 
   async function load() {
     try {
@@ -110,24 +133,29 @@
       box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Шаблоны не найдены</div></div>';
       return;
     }
+    // ═══ ФИЧА 8: красивые карточки с цветной полосой ═══
     box.innerHTML = list.map(t => {
       const status = t.fields_count === 0 ? { icon: "⚠️", text: "Пустой", cls: "badge-warn" } :
                      t.fields_count < 5 ? { icon: "📄", text: "Простой", cls: "badge-info" } :
                      { icon: "📊", text: "Сложный", cls: "badge-success" };
       return `
-        <div class="template-card">
-          <div class="tc-header">
+        <div class="tpl-card-v2" data-tpl-id="${escapeHtml(t.id)}">
+          <div class="tplc-color-bar"></div>
+          <div class="tplc-head">
             <div>
-              <div class="tc-name">${escapeHtml(t.name)}</div>
-              <div class="tc-id">${t.id}</div>
+              <div class="tplc-name">${escapeHtml(t.name)}</div>
+              <div class="tplc-id">${escapeHtml(t.id)}</div>
             </div>
-            <span class="${status.cls}">${status.icon} ${status.text} · ${t.fields_count} полей</span>
+            <span class="${status.cls}">${status.icon} ${status.text}</span>
           </div>
-          <div class="tc-desc">${escapeHtml((t.info_prompt || "").slice(0, 120) || "Нет описания")}</div>
-          <div class="tc-actions">
-            <button class="btn btn-sm btn-primary" data-edit="${t.id}">✏️ Редактировать</button>
-            <button class="btn btn-sm" data-overview="${t.id}">👁️ Обзор</button>
-            <button class="btn btn-sm btn-danger" data-delete="${t.id}">🗑️ Удалить</button>
+          <div class="tplc-desc">${escapeHtml((t.info_prompt || "").slice(0, 140) || "Нет описания")}</div>
+          <div class="tplc-stats">
+            <span class="badge">📋 ${t.fields_count} полей</span>
+          </div>
+          <div class="tplc-actions">
+            <button class="btn btn-sm btn-primary" data-edit="${escapeHtml(t.id)}">✏️ Редактировать</button>
+            <button class="btn btn-sm" data-overview="${escapeHtml(t.id)}">👁️ Обзор</button>
+            <button class="btn btn-sm btn-danger" data-delete="${escapeHtml(t.id)}">🗑️</button>
           </div>
         </div>`;
     }).join("");
@@ -144,10 +172,10 @@
     const info = document.getElementById("new-info").value;
     const id = name.toLowerCase().replace(/\s+/g, "_").replace(/[()]/g, "");
     try {
-      const d = await fetchJSON(`/llm/templates/api/save/${encodeURIComponent(id)}`, {
+      const d = await fetchJSON(`/enhancements/templates/api/save_v2/${encodeURIComponent(id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, info_prompt: info, description: "", system_prompt: "", rules: "", fields: [] }),
+        body: JSON.stringify({ name, info_prompt: info, description: "", system_prompt: "", rules: "", fields: [], extra_fields: {} }),
       });
       if (d.ok) { toast("Шаблон создан", "success"); document.getElementById("new-name").value = ""; document.getElementById("new-info").value = ""; load(); }
       else toast(d.error || "Ошибка", "error");
@@ -156,10 +184,22 @@
 
   async function startEdit(tid) {
     try {
-      const d = await fetchJSON(`/llm/templates/api/get/${encodeURIComponent(tid)}`);
+      // ═══ ФИЧА 8: get_v2 с extra_fields ═══
+      const d = await fetchJSON(`/enhancements/templates/api/get_v2/${encodeURIComponent(tid)}`);
       if (d.error) { toast(d.error, "error"); return; }
       const t = d.template;
       editingId = tid;
+      extraFields = {};
+      // нормализуем extra_fields в {key: {type, value}}
+      const ef = t.extra_fields || {};
+      Object.keys(ef).forEach(k => {
+        const v = ef[k];
+        let ttype = "string", tval = v;
+        if (typeof v === "number") { ttype = "number"; tval = String(v); }
+        else if (typeof v === "boolean") { ttype = "boolean"; tval = v; }
+        else { ttype = "string"; tval = String(v); }
+        extraFields[k] = { type: ttype, value: tval };
+      });
       document.getElementById("tpl-edit-name").textContent = t.name;
       document.getElementById("tpl-edit-id").textContent = tid;
       document.getElementById("edit-name").value = t.name || "";
@@ -168,6 +208,8 @@
       document.getElementById("edit-system").value = t.system_prompt || "";
       document.getElementById("edit-rules").value = t.rules || "";
       renderFields(t.fields || []);
+      renderExtraFields();
+      updateJsonPreview();
       document.getElementById("tpl-editor-card").style.display = "block";
       document.getElementById("tpl-editor-card").scrollIntoView({ behavior: "smooth" });
     } catch (e) { toast("Ошибка: " + e.message, "error"); }
@@ -183,12 +225,66 @@
         <button class="btn btn-danger btn-sm" data-fdel="${i}">🗑️</button>
       </div>
     `).join("");
+    box.querySelectorAll("[data-fname]").forEach(inp => inp.addEventListener("input", () => { box._fields[parseInt(inp.dataset.fname)].name = inp.value; updateJsonPreview(); }));
+    box.querySelectorAll("[data-fdesc]").forEach(inp => inp.addEventListener("input", () => { box._fields[parseInt(inp.dataset.fdesc)].description = inp.value; updateJsonPreview(); }));
     box.querySelectorAll("[data-fdel]").forEach(b => b.addEventListener("click", () => {
       const idx = parseInt(b.dataset.fdel);
-      fields.splice(idx, 1);
-      renderFields(fields);
+      box._fields.splice(idx, 1);
+      renderFields(box._fields);
     }));
     box._fields = fields;
+  }
+
+  // ═══ ФИЧА 8: рендер extra_fields (произвольные JSON-поля) ═══
+  function renderExtraFields() {
+    const box = document.getElementById("edit-extra-fields");
+    const keys = Object.keys(extraFields);
+    if (!keys.length) {
+      box.innerHTML = '<div class="muted small">Нет дополнительных полей. Добавьте через форму ниже.</div>';
+      return;
+    }
+    box.innerHTML = keys.map(k => {
+      const ef = extraFields[k];
+      let valInput;
+      if (ef.type === "boolean") {
+        valInput = `<select class="form-select jf-val" data-efkey="${escapeHtml(k)}" data-efpart="value">
+          <option value="true" ${ef.value === true ? "selected" : ""}>true</option>
+          <option value="false" ${ef.value === false ? "selected" : ""}>false</option>
+        </select>`;
+      } else {
+        valInput = `<input type="text" class="form-input jf-val" data-efkey="${escapeHtml(k)}" data-efpart="value" value="${escapeHtml(String(ef.value))}" placeholder="значение">`;
+      }
+      return `
+        <div class="json-field-row">
+          <input type="text" class="form-input jf-key" data-efkey="${escapeHtml(k)}" data-efpart="key" value="${escapeHtml(k)}" placeholder="key">
+          ${valInput}
+          <button class="btn btn-danger btn-sm" data-efdel="${escapeHtml(k)}">🗑️</button>
+        </div>`;
+    }).join("");
+    box.querySelectorAll("[data-efdel]").forEach(b => b.addEventListener("click", () => {
+      delete extraFields[b.dataset.efdel];
+      renderExtraFields();
+      updateJsonPreview();
+    }));
+    box.querySelectorAll(".jf-key").forEach(inp => inp.addEventListener("input", (e) => {
+      const oldKey = inp.dataset.efkey;
+      const newKey = inp.value.trim();
+      if (newKey && newKey !== oldKey) {
+        const ef = extraFields[oldKey];
+        delete extraFields[oldKey];
+        extraFields[newKey] = ef;
+        inp.dataset.efkey = newKey;
+      }
+      updateJsonPreview();
+    }));
+    box.querySelectorAll(".jf-val").forEach(inp => inp.addEventListener("input", (e) => {
+      const key = inp.dataset.efkey;
+      let v = inp.value;
+      if (extraFields[key].type === "number") v = parseFloat(v) || 0;
+      else if (extraFields[key].type === "boolean") v = (v === "true");
+      extraFields[key].value = v;
+      updateJsonPreview();
+    }));
   }
 
   document.getElementById("add-field-btn").addEventListener("click", () => {
@@ -198,24 +294,71 @@
     renderFields(fields);
   });
 
+  // ═══ ФИЧА 8: добавление extra_field с выбором типа ═══
+  document.getElementById("add-extra-field-btn").addEventListener("click", () => {
+    const typeSel = document.getElementById("extra-field-type");
+    const keyInput = document.getElementById("extra-field-key");
+    const key = keyInput.value.trim();
+    const type = typeSel.value;
+    if (!key) { toast("Введите имя поля", "warn"); return; }
+    if (extraFields[key]) { toast("Поле уже существует: " + key, "warn"); return; }
+    const defaultVal = type === "boolean" ? true : (type === "number" ? 0 : "");
+    extraFields[key] = { type, value: defaultVal };
+    keyInput.value = "";
+    renderExtraFields();
+    updateJsonPreview();
+  });
+
+  function buildExtraFieldsPayload() {
+    const out = {};
+    Object.keys(extraFields).forEach(k => {
+      const ef = extraFields[k];
+      let v = ef.value;
+      if (ef.type === "number") v = parseFloat(v) || 0;
+      else if (ef.type === "boolean") v = (v === true || v === "true");
+      else v = String(v);
+      out[k] = v;
+    });
+    return out;
+  }
+
+  function buildTemplateObject() {
+    const fields = (document.getElementById("edit-fields")._fields || []).map(f => ({
+      name: document.querySelector(`[data-fname="${fields_index(f)}"]`)?.value || f.name,
+      description: f.description,
+    })).filter(f => f.name);
+    // упрощённо: берём значения прямо из DOM
+    const fieldsOut = [];
+    document.querySelectorAll("#edit-fields [data-fname]").forEach((inp, i) => {
+      const desc = document.querySelectorAll("#edit-fields [data-fdesc]")[i];
+      if (inp.value.trim()) fieldsOut.push({ name: inp.value.trim(), description: desc ? desc.value : "" });
+    });
+    return {
+      name: document.getElementById("edit-name").value,
+      info_prompt: document.getElementById("edit-info").value,
+      description: document.getElementById("edit-desc").value,
+      system_prompt: document.getElementById("edit-system").value,
+      rules: document.getElementById("edit-rules").value,
+      fields: fieldsOut,
+      extra_fields: buildExtraFieldsPayload(),
+    };
+  }
+
+  function updateJsonPreview() {
+    const obj = buildTemplateObject();
+    document.getElementById("json-preview").textContent = JSON.stringify(obj, null, 2);
+  }
+  document.getElementById("preview-json-btn").addEventListener("click", updateJsonPreview);
+
   document.getElementById("save-tpl-btn").addEventListener("click", async () => {
     if (!editingId) return;
-    const fields = (document.getElementById("edit-fields")._fields || []).map((f, i) => ({
-      name: document.querySelector(`[data-fname="${i}"]`)?.value || f.name,
-      description: document.querySelector(`[data-fdesc="${i}"]`)?.value || f.description,
-    })).filter(f => f.name);
+    const obj = buildTemplateObject();
+    if (!obj.name) { toast("Введите название", "warn"); return; }
     try {
-      const d = await fetchJSON(`/llm/templates/api/save/${encodeURIComponent(editingId)}`, {
+      const d = await fetchJSON(`/enhancements/templates/api/save_v2/${encodeURIComponent(editingId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: document.getElementById("edit-name").value,
-          info_prompt: document.getElementById("edit-info").value,
-          description: document.getElementById("edit-desc").value,
-          system_prompt: document.getElementById("edit-system").value,
-          rules: document.getElementById("edit-rules").value,
-          fields,
-        }),
+        body: JSON.stringify(obj),
       });
       if (d.ok) { toast("Шаблон сохранён", "success"); load(); document.getElementById("tpl-editor-card").style.display = "none"; }
       else toast(d.error || "Ошибка", "error");
@@ -238,16 +381,21 @@
 
   async function showOverview(tid) {
     try {
-      const d = await fetchJSON(`/llm/templates/api/get/${encodeURIComponent(tid)}`);
+      const d = await fetchJSON(`/enhancements/templates/api/get_v2/${encodeURIComponent(tid)}`);
       const t = d.template;
       const fieldsHtml = (t.fields || []).map(f => `<div class="card-row"><strong>${escapeHtml(f.name)}</strong><span class="muted small">${escapeHtml(f.description || "")}</span></div>`).join("");
+      const efKeys = Object.keys(t.extra_fields || {});
+      const efHtml = efKeys.length ? efKeys.map(k => `<div class="card-row"><code>${escapeHtml(k)}</code><span class="muted small">${escapeHtml(JSON.stringify(t.extra_fields[k]))}</span></div>`).join("") : '<div class="muted small">Нет дополнительных полей</div>';
       openModal(`Шаблон: ${t.name}`, `
         <div class="card-row"><span class="muted">ID</span><code>${tid}</code></div>
-        <div class="card-row"><span class="muted">Описание для пользователя</span><span>${escapeHtml(t.info_prompt || "—")}</span></div>
+        <div class="card-row"><span class="muted">Описание</span><span>${escapeHtml(t.info_prompt || "—")}</span></div>
         <div class="card-row"><span class="muted">Полей</span><span>${(t.fields || []).length}</span></div>
         <div class="divider"></div>
-        <h4>Поля</h4>
+        <h4>Поля извлечения</h4>
         ${fieldsHtml || '<div class="muted small">Нет полей</div>'}
+        <div class="divider"></div>
+        <h4>Доп. поля (extra_fields)</h4>
+        ${efHtml}
       `, '<button class="btn" onclick="closeModal()">Закрыть</button>');
     } catch (e) { toast("Ошибка: " + e.message, "error"); }
   }
@@ -261,7 +409,8 @@
     } catch (e) { toast("Ошибка: " + e.message, "error"); }
   }
 
-  // Автозапуск после готовности DOM
+  function fields_index(f) { return f.name; }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", load);
   } else {
