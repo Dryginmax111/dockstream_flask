@@ -1,0 +1,18 @@
+{
+  "name": "NVIDIA A100 40GB",
+  "description": "Карта A100 PCIe с 40GB памяти",
+  "gpu_count": 1,
+  "total_memory_gb": 40,
+  "per_gpu_memory_gb": 40,
+  "vllm_params": {
+    "gpu_memory_utilization": 0.85,
+    "tensor_parallel_size": 1,
+    "dtype": "bfloat16"
+  },
+  "recommended_models": [
+    "Qwen2-7B-Instruct",
+    "Qwen-VL-Chat",
+    "Llama-3-8B-Instruct",
+    "Nanonets-OCR2-3B"
+  ]
+}
