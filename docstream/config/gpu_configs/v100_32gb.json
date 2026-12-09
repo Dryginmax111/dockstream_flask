@@ -1,0 +1,23 @@
+{
+  "name": "NVIDIA V100 32GB",
+  "description": "Карта V100 PCIe с 32GB памяти",
+  "gpu_count": 1,
+  "total_memory_gb": 32,
+  "per_gpu_memory_gb": 32,
+  "vllm_params": {
+    "gpu_memory_utilization": 0.85,
+    "tensor_parallel_size": 1,
+    "dtype": "float16",
+    "max_model_len": 32768,
+    "swap_space": 4,
+    "max_num_seqs": 16,
+    "max_num_batched_tokens": 2048,
+    "block_size": 16
+  },
+  "recommended_models": [
+    "Qwen2-7B-Instruct",
+    "Llama-3-8B-Instruct",
+    "Qwen-VL-Chat",
+    "Nanonets-OCR2-3B"
+  ]
+}
