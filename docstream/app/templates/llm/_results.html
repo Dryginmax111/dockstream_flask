@@ -1,0 +1,71 @@
+{# /llm/results — list output files + download #}
+<div class="card">
+  <div class="card-title">📊 Последняя обработка</div>
+  <div class="muted small">Здесь собраны файлы результатов (Excel/CSV) из папки OUTPUT_DIR. Загрузите или удалите их.</div>
+</div>
+
+<div class="card">
+  <div class="card-title">📁 Сгенерированные файлы <span id="file-count" class="badge accent">0</span></div>
+  <button class="btn mb-2" id="refresh-btn">🔄 Обновить</button>
+  <div id="files-list"></div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      throw new Error(`HTTP ${r.status} на ${url}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  async function load() {
+    try {
+      const d = await fetchJSON("/llm/results/api/files");
+      const files = Array.isArray(d.files) ? d.files : [];
+      document.getElementById("file-count").textContent = files.length;
+      const box = document.getElementById("files-list");
+      if (!files.length) {
+        box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Нет файлов. Запустите обработку на вкладке "Извлечение сущностей" или "GigaChat".</div></div>';
+        return;
+      }
+      box.innerHTML = files.map(f => `
+        <div class="file-row">
+          <span class="file-icon">📄</span>
+          <div>
+            <div class="file-name">${escapeHtml(f.name)}</div>
+            <div class="tiny muted">${f.modified}</div>
+          </div>
+          <span class="file-meta">${f.size_mb} МБ</span>
+          <div class="file-actions">
+            <a class="btn-icon" href="${withBase(`/llm/results/api/files/${encodeURIComponent(f.name)}/download`)}" title="Скачать">⬇️</a>
+            <button class="btn-icon danger" data-del="${f.name}" title="Удалить">🗑️</button>
+          </div>
+        </div>
+      `).join("");
+      box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("Удалить файл " + b.dataset.del + "?")) return;
+        try {
+          const dd = await fetchJSON(`/llm/results/api/files/${encodeURIComponent(b.dataset.del)}`, { method: "DELETE" });
+          if (dd.ok) { toast("Удалено", "success"); load(); } else toast(dd.error, "error");
+        } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      }));
+    } catch (e) {
+      document.getElementById("files-list").innerHTML = `<div class="alert alert-error">❌ Не удалось загрузить список: ${escapeHtml(e.message)}</div>`;
+    }
+  }
+
+  function boot() {
+    load();
+    document.getElementById("refresh-btn").addEventListener("click", load);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

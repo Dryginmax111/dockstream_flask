@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }} — DocStream{% endblock %}
+
+{% block sidebar_content %}
+<div class="sidebar-meta">
+  <div>💾 Свободно: <strong id="free-gb">—</strong></div>
+  <hr>
+  <div class="tiny muted">📁 Папок: <span id="sb-folder-count">—</span></div>
+  <div class="tiny muted">📊 Feather: <span id="sb-feather-count">—</span></div>
+</div>
+
+{% for group_name, group in menu_groups.items() %}
+<div class="menu-group">
+  <div class="menu-group-toggle {% if group.expanded %}expanded{% endif %}">
+    <span>{{ group_name }}</span>
+    <span class="chevron">▶</span>
+  </div>
+  <div class="menu-group-items {% if group.expanded %}expanded{% endif %}">
+    {% for label, key in group.menu_items %}
+    <a class="menu-item {% if active_page == key %}active{% endif %}" href="{{ url_for('files.page', path=key) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+
+<div class="divider"></div>
+<div class="sidebar-section-header">Система</div>
+<div class="sidebar-meta">
+  <div class="tiny muted">Пути:</div>
+  <div class="tiny mono">📁 {{ cfg.BASE_PATH }}</div>
+  <div class="tiny mono">📷 {{ cfg.SCANS_BASE_PATH }}</div>
+  <div class="tiny mono">💾 {{ cfg.RESULTS_BASE_PATH }}</div>
+  <div class="tiny mono">🔍 {{ cfg.SEARCH_BASE_PATH }}</div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <!--<h1 class="page-title"><span class="icon">{{ page_icon }}</span> {{ page_title }}</h1>-->
+    <h1 class="page-title">{{ page_title }}</h1>
+</div>
+
+<div id="page-content">
+  {% if active_page == 'upload' %}{% include 'files/_upload.html' %}
+  {% elif active_page == 'process' %}{% include 'files/_process.html' %}
+  {% elif active_page == 'results' %}{% include 'files/_results.html' %}
+  {% elif active_page == 'search' %}{% include 'files/_search.html' %}
+  {% endif %}
+</div>
+
+<script>
+(function() {
+  async function refreshSidebar() {
+    const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    try {
+      const r = await fetch(withBase("/api/disk-free"));
+      if (r.ok) { const d = await r.json(); if (typeof d.free_gb === "number") setText("free-gb", d.free_gb.toFixed(1) + " ГБ"); }
+    } catch (e) { console.warn("[sidebar] disk-free", e); }
+    try {
+      const r = await fetch(withBase("/files/api/folders"));
+      if (r.ok) { const d = await r.json(); setText("sb-folder-count", Array.isArray(d.folders) ? d.folders.length : 0); }
+      else console.warn("[sidebar] folders HTTP", r.status);
+    } catch (e) { console.warn("[sidebar] folders", e); }
+    try {
+      const r = await fetch(withBase("/files/api/feather-files"));
+      if (r.ok) { const d = await r.json(); setText("sb-feather-count", Array.isArray(d.files) ? d.files.length : 0); }
+      else console.warn("[sidebar] feather HTTP", r.status);
+    } catch (e) { console.warn("[sidebar] feather", e); }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", refreshSidebar);
+  } else {
+    refreshSidebar();
+  }
+})();
+</script>
+{% endblock %}

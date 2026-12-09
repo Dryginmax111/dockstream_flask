@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }} — DocStream{% endblock %}
+
+{% block sidebar_content %}
+<div class="sidebar-meta">
+  <div>💾 Свободно: <strong id="free-gb">—</strong></div>
+  <hr>
+  <div class="tiny muted">Режим: <span class="badge accent">{{ mode_label }}</span></div>
+</div>
+
+{% for group_name, group in menu_groups.items() %}
+<div class="menu-group">
+  <div class="menu-group-toggle {% if group.expanded %}expanded{% endif %}">
+    <span>{{ group_name }}</span>
+    <span class="chevron">▶</span>
+  </div>
+  <div class="menu-group-items {% if group.expanded %}expanded{% endif %}">
+    {% for label, key in group.menu_items %}
+    <a class="menu-item {% if active_page == key %}active{% endif %}" href="{{ url_for('llm.page', path=key) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+
+<div class="divider"></div>
+<div class="sidebar-section-header">Система</div>
+<div class="sidebar-meta">
+  <div class="tiny mono">📁 {{ cfg.DATA_DIR }}</div>
+  <div class="tiny mono">📷 {{ cfg.SCANS_BASE_PATH }}</div>
+  <div class="tiny mono">💾 {{ cfg.OUTPUT_DIR }}</div>
+  <div class="tiny mono">🎯 vllm://{{ cfg.VLLM_HOST }}:{{ cfg.VLLM_PORT }}</div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <!--<h1 class="page-title"><span class="icon">{{ page_icon }}</span> {{ page_title }}</h1>-->
+    <h1 class="page-title">{{ page_title }}</h1>
+</div>
+
+<div id="llm-page-content">
+  {% if active_page == 'start' %}{% include 'llm/_start.html' %}
+  {% elif active_page == 'templates' %}{% include 'llm/_templates.html' %}
+  {% elif active_page == 'gpu-configs' %}{% include 'llm/_gpu_configs.html' %}
+  {% elif active_page == 'scans' %}{% include 'llm/_scans.html' %}
+  {% elif active_page == 'entity-local' %}{% include 'llm/_entity_local.html' %}
+  {% elif active_page == 'gigachat' %}{% include 'llm/_gigachat.html' %}
+  {% elif active_page == 'results' %}{% include 'llm/_results.html' %}
+  {% endif %}
+</div>
+
+<script>
+(function() {
+  function refreshSidebar() {
+    fetch(withBase("/api/disk-free")).then(r => r.ok ? r.json() : null).then(d => {
+      const el = document.getElementById("free-gb");
+      if (el && d && typeof d.free_gb === "number") el.textContent = d.free_gb.toFixed(1) + " ГБ";
+    }).catch(() => {});
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", refreshSidebar);
+  } else {
+    refreshSidebar();
+  }
+})();
+</script>
+{% endblock %}

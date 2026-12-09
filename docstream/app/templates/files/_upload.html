@@ -1,0 +1,119 @@
+{# Step 1: Upload archive #}
+<div class="card">
+  <div class="card-title">📦 Загрузка ZIP-архивов</div>
+  <div class="alert alert-warn">
+    <span class="alert-icon">⚠️</span>
+    <div class="alert-text">
+      Для загрузки данных в DataLab, необходимо папки, размером более 100 Мб разбить на
+      многотомные ZIP-архивы (по 100 Мб). Максимальный размер одного загружаемого набора — 20 ГБ.
+    </div>
+  </div>
+
+  <div id="dropzone" class="dropzone">
+    <div class="drop-icon">📦</div>
+    <div class="drop-text">Перетащите все части архива сюда (.zip, .z01, .z02, ...)</div>
+    <div class="drop-hint">или нажмите чтобы выбрать файлы</div>
+    <input type="file" id="file-input" multiple style="display:none">
+  </div>
+
+  <div class="alert alert-info mt-2">
+    <span class="alert-icon">ℹ️</span>
+    <div class="alert-text">В процессе загрузки архива не покидайте и не обновляйте страницу, дождитесь уведомления о завершении.</div>
+  </div>
+
+  <div id="upload-status" style="display:none" class="mt-2">
+    <div class="card-title">
+      <span class="spinner"></span> <span id="upload-status-text">Подготовка...</span>
+    </div>
+    <div class="progress mt-1"><div class="progress-bar" id="upload-progress-bar" style="width: 0%"></div></div>
+    <div id="upload-log" class="log-container mt-1"></div>
+    <div class="btn-row mt-1">
+      <button class="btn btn-danger" id="upload-cancel-btn">⏹️ Отменить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const dz = document.getElementById("dropzone");
+  const fi = document.getElementById("file-input");
+  const status = document.getElementById("upload-status");
+  const statusText = document.getElementById("upload-status-text");
+  const progressBar = document.getElementById("upload-progress-bar");
+  const logBox = document.getElementById("upload-log");
+  const cancelBtn = document.getElementById("upload-cancel-btn");
+  let currentJobId = null;
+  let logCount = 0;
+
+  dz.addEventListener("click", () => fi.click());
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dz.classList.remove("dragover");
+    handleFiles(e.dataTransfer.files);
+  });
+  fi.addEventListener("change", (e) => handleFiles(e.target.files));
+
+  function handleFiles(files) {
+    if (!files || !files.length) return;
+    status.style.display = "block";
+    statusText.textContent = "Загрузка файлов на сервер...";
+    progressBar.style.width = "5%";
+    logBox.innerHTML = "";
+    logCount = 0;
+
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f, f.name);
+    fetch(withBase("/files/api/upload"), { method: "POST", body: fd })
+      .then(r => r.json())
+      .then(d => {
+        if (d.error) {
+          statusText.textContent = "Ошибка: " + d.error;
+          toast(d.error, "error");
+          return;
+        }
+        currentJobId = d.job_id;
+        statusText.textContent = "Распаковка архива...";
+        progressBar.style.width = "10%";
+        pollJob(d.job_id, {
+          interval: 1200,
+          onUpdate: (j) => {
+            progressBar.style.width = Math.round(j.progress * 100) + "%";
+            statusText.textContent = j.status_text || j.status;
+          },
+          onLog: (newLines) => {
+            newLines.forEach(l => logBox.insertAdjacentHTML("beforeend", renderLogLine(l)));
+            logBox.scrollTop = logBox.scrollHeight;
+          },
+          onDone: (j) => {
+            if (j.status === "done") {
+              statusText.textContent = "✅ " + (j.status_text || "Готово");
+              progressBar.style.width = "100%";
+              toast("Архив успешно распакован", "success");
+              setTimeout(() => window.location.href = withBase("/files/p/process"), 1500);
+            } else if (j.status === "cancelled") {
+              statusText.textContent = "⏹️ " + j.status_text;
+              toast("Загрузка отменена", "warn");
+            } else {
+              statusText.textContent = "❌ " + (j.error || j.status_text);
+              toast("Ошибка: " + (j.error || j.status_text), "error");
+            }
+          }
+        });
+      })
+      .catch(e => {
+        statusText.textContent = "Ошибка сети: " + e;
+        toast("Ошибка сети", "error");
+      });
+  }
+
+  cancelBtn.addEventListener("click", () => {
+    if (!currentJobId) return;
+    fetch(withBase(`/api/job/${currentJobId}`), { method: "DELETE" })
+      .then(r => r.json())
+      .then(d => toast("Запрос на отмену отправлен", "info"))
+      .catch(() => toast("Не удалось отменить", "error"));
+  });
+})();
+</script>

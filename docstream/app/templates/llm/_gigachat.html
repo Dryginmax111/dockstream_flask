@@ -1,0 +1,335 @@
+{# /llm/gigachat — GigaChat entity extraction #}
+<div class="card">
+  <div class="card-title">📁 Выбор DataFrame</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">Выберите DataFrame</label>
+      <select class="form-select" id="feather-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="load-btn" disabled>🔍 Загрузить данные</button>
+    </div>
+  </div>
+  <div id="load-info" class="alert alert-info" style="display:none"></div>
+</div>
+
+<div id="preview-card" class="card" style="display:none">
+  <div class="card-title">📋 Предпросмотр данных</div>
+  <div class="table-wrap" style="max-height:400px; overflow:auto">
+    <table class="data-table" id="preview-table">
+      <thead><tr id="preview-head"></tr></thead>
+      <tbody id="preview-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">🤖 Модель для извлечения</div>
+  <div class="cols-2">
+    <div class="form-row">
+      <label class="form-label">Модель</label>
+      <select class="form-select" id="model-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">Информация</label>
+      <div class="small muted" id="model-info">—</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">📋 Выбор шаблона</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">ВЫБЕРИТЕ ШАБЛОН</label>
+      <select class="form-select" id="template-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="apply-btn">✅ Применить шаблон</button>
+    </div>
+  </div>
+  <div id="template-info" class="alert alert-info" style="display:none"></div>
+</div>
+
+<div class="card">
+  <div class="cols-2">
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="start-btn" style="width: 100%" disabled>🚀 Начать обработку</button>
+     
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="reset-btn" style="width: 100%">🔄 Сбросить</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirm-card" class="card" style="display:none">
+  <div class="card-title">⚠️ Подтверждение запуска</div>
+  <div id="confirm-info" class="alert alert-warn"></div>
+  <div class="btn-row">
+    <button class="btn btn-primary" id="confirm-yes">✅ Да, начать</button>
+    <button class="btn" id="confirm-no">❌ Отмена</button>
+  </div>
+</div>
+
+<div id="process-box" style="display:none" class="card">
+  <div class="card-title"><span class="live-dot running"></span> <span id="proc-status">Обработка...</span></div>
+  <div class="progress mt-1"><div class="progress-bar" id="proc-bar" style="width: 0%"></div></div>
+  <div id="proc-log" class="log-container mt-2"></div>
+  <div class="btn-row mt-1"><button class="btn btn-danger" id="proc-cancel">⏹️ Отменить / Сбросить</button></div>
+</div>
+
+<div id="result-box" style="display:none" class="card">
+  <div class="card-title">📋 Результаты</div>
+  <div id="result-stats" class="stat-grid"></div>
+  <div class="btn-row mt-1">
+    <button class="btn btn-primary" id="dl-excel">📥 Excel</button>
+    <button class="btn" id="dl-csv">📄 CSV</button>
+    <button class="btn" id="dl-feather">📁 Feather</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[gigachat] fetch error", url, r.status, txt.slice(0, 300));
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("feather-select");
+  const ts = document.getElementById("template-select");
+  const ms = document.getElementById("model-select");
+  const LS_KEY = "docstream_gigachat_job";
+  let currentFeather = null;
+  let currentJobId = null;
+  let allTemplates = [];
+
+  async function loadFeatherList() {
+    try {
+      const d = await fetchJSON("/llm/api/feather-files");
+      const files = Array.isArray(d.files) ? d.files : [];
+      fs.innerHTML = files.map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ)</option>`).join("") || '<option value="">— нет файлов —</option>';
+      document.getElementById("load-btn").disabled = !files.length;
+    } catch (e) { toast("Не удалось загрузить список: " + e.message, "error"); }
+  }
+  async function loadTemplates() {
+    try {
+      const d = await fetchJSON("/llm/templates/api/list");
+      allTemplates = d.templates || [];
+      ts.innerHTML = allTemplates.map(t => `<option value="${t.id}">${t.name}</option>`).join("") || '<option value="">— нет шаблонов —</option>';
+    } catch (e) { toast("Не удалось загрузить шаблоны: " + e.message, "error"); }
+  }
+  async function loadModels() {
+    try {
+      const d = await fetchJSON("/llm/gigachat/api/models");
+      const models = Array.isArray(d.models) ? d.models : [];
+      if (!models.length) {
+        ms.innerHTML = '<option value="">— нет моделей —</option>';
+        document.getElementById("model-info").innerHTML =
+          '<span class="badge badge-warn">Нет моделей</span> ' +
+          (d.has_token ? "токен есть, но API не вернул моделей" : "токен GigaChat не настроен (config/installer_config.json)");
+        if (Array.isArray(d.warnings) && d.warnings.length) {
+          console.warn("[gigachat] warnings", d.warnings);
+          toast("Модели GigaChat: " + d.warnings.join("; "), "warn", 8000);
+        }
+        return;
+      }
+      ms.innerHTML = models.map(m => `<option value="${m.id}">${m.id}</option>`).join("");
+      if (d.default && models.some(m => m.id === d.default)) ms.value = d.default;
+      const parts = ["Доступно моделей: " + models.length];
+      if (!d.has_token) parts.push("⚠️ токен не настроен");
+      if (Array.isArray(d.warnings) && d.warnings.length) parts.push("⚠️ " + d.warnings.join("; "));
+      document.getElementById("model-info").textContent = parts.join(" · ");
+    } catch (e) {
+      ms.innerHTML = `<option value="">— ошибка: ${escapeHtml(e.message)} —</option>`;
+      document.getElementById("model-info").innerHTML = `<span class="badge badge-error">Ошибка загрузки</span> ${escapeHtml(e.message)}`;
+      toast("Не удалось загрузить модели: " + e.message, "error");
+    }
+  }
+
+  // ─────────── CROSS-TAB RESUME ───────────
+  function attachToJob(jobId) {
+    currentJobId = jobId;
+    sessionStorage.setItem(LS_KEY, jobId);
+    document.getElementById("process-box").style.display = "block";
+    document.getElementById("proc-log").innerHTML = "";
+    document.getElementById("proc-bar").style.width = "0%";
+    document.getElementById("proc-status").textContent = "♻️ Восстановление...";
+    pollJob(jobId, {
+      interval: 1500,
+      onUpdate: (j) => {
+        document.getElementById("proc-bar").style.width = Math.round(j.progress * 100) + "%";
+        document.getElementById("proc-status").textContent = j.status_text;
+      },
+      onLog: (lines) => lines.forEach(l => document.getElementById("proc-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+      onDone: (j) => {
+        sessionStorage.removeItem(LS_KEY);
+        if (j.status === "done") toast("✅ GigaChat завершён", "success");
+        else if (j.status === "cancelled") toast("⏹️ Отменено", "warn");
+        else toast("❌ " + (j.error || j.status_text), "error");
+      }
+    });
+  }
+
+  async function resumeIfActive() {
+    const stored = sessionStorage.getItem(LS_KEY);
+    if (stored) {
+      try {
+        const r = await fetch(withBase("/api/job/" + stored));
+        if (r.ok) {
+          const j = await r.json();
+          if (["running", "pending"].includes(j.status)) {
+            attachToJob(stored);
+            return;
+          }
+        }
+      } catch (e) {}
+      sessionStorage.removeItem(LS_KEY);
+    }
+    try {
+      const d = await fetchJSON("/api/jobs?kind=gigachat&status=running");
+      if (d.jobs && d.jobs.length) attachToJob(d.jobs[0].id);
+    } catch (e) {}
+  }
+  // ─────────── /CROSS-TAB RESUME ───────────
+
+  function checkReady() {
+    const ready = currentFeather && ts.value && ms.value;
+    document.getElementById("start-btn").disabled = !ready;
+  }
+
+  function bindUI() {
+    document.getElementById("load-btn").addEventListener("click", async () => {
+      if (!fs.value) return;
+      showLoading("Загрузка...");
+      try {
+        const d = await fetchJSON("/llm/gigachat/api/load-feather", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: fs.value }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentFeather = fs.value;
+        document.getElementById("load-info").style.display = "flex";
+        document.getElementById("load-info").innerHTML = "✅ Загружено " + d.rows + " документов";
+        document.getElementById("preview-card").style.display = "block";
+        document.getElementById("preview-head").innerHTML = d.columns.map(c => "<th>" + c + "</th>").join("");
+        document.getElementById("preview-body").innerHTML = d.preview.map(row => "<tr>" + d.columns.map(c => "<td>" + escapeHtml(row[c] === null || row[c] === undefined ? "" : String(row[c])) + "</td>").join("") + "</tr>").join("");
+        checkReady();
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      finally { hideLoading(); }
+    });
+
+    document.getElementById("apply-btn").addEventListener("click", () => {
+      if (!ts.value) return;
+      const t = allTemplates.find(x => x.id === ts.value);
+      if (!t) return;
+      document.getElementById("template-info").style.display = "flex";
+      document.getElementById("template-info").innerHTML = "✅ Применён: <strong>" + escapeHtml(t.name) + "</strong> (" + t.fields_count + " полей)";
+      checkReady();
+    });
+
+    document.getElementById("start-btn").addEventListener("click", () => {
+      document.getElementById("confirm-card").style.display = "block";
+      document.getElementById("confirm-info").innerHTML = "Будет обработано: <strong>" + escapeHtml(currentFeather || "—") + "</strong><br>Модель: <code>" + escapeHtml(ms.value) + "</code><br>Шаблон: <strong>" + escapeHtml(ts.selectedOptions[0]?.text || "—") + "</strong>";
+    });
+    document.getElementById("confirm-no").addEventListener("click", () => {
+      document.getElementById("confirm-card").style.display = "none";
+    });
+    document.getElementById("confirm-yes").addEventListener("click", async () => {
+      document.getElementById("confirm-card").style.display = "none";
+      document.getElementById("process-box").style.display = "block";
+      document.getElementById("result-box").style.display = "none";
+      document.getElementById("proc-log").innerHTML = "";
+      document.getElementById("proc-bar").style.width = "0%";
+      document.getElementById("proc-status").textContent = "Запуск...";
+      try {
+        const d = await fetchJSON("/llm/gigachat/api/start", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ feather_name: currentFeather, template_id: ts.value, model_id: ms.value }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentJobId = d.job_id;
+        sessionStorage.setItem(LS_KEY, currentJobId);
+        pollJob(d.job_id, {
+          interval: 1500,
+          onUpdate: (j) => {
+            document.getElementById("proc-bar").style.width = Math.round(j.progress * 100) + "%";
+            document.getElementById("proc-status").textContent = j.status_text;
+          },
+          onLog: (lines) => lines.forEach(l => document.getElementById("proc-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+          onDone: (j) => {
+            sessionStorage.removeItem(LS_KEY);
+            if (j.status === "done") {
+              document.getElementById("proc-status").textContent = "✅ " + (j.status_text || "Готово");
+              if (j.result) {
+                document.getElementById("result-box").style.display = "block";
+                const s = j.result.stats || {};
+                document.getElementById("result-stats").innerHTML =
+                  '<div class="stat-tile"><div class="stat-value">' + (j.result.rows || 0) + '</div><div class="stat-label">Документов</div></div>' +
+                  '<div class="stat-tile accent"><div class="stat-value">' + (s.success || 0) + '</div><div class="stat-label">Успешно</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (s.no_json || 0) + '</div><div class="stat-label">No JSON</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (s.total_entities || 0) + '</div><div class="stat-label">Сущностей</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (s.total_time_sec || 0).toFixed(1) + 's</div><div class="stat-label">Время</div></div>';
+                document.getElementById("dl-excel").onclick = () => downloadResult("xlsx");
+                document.getElementById("dl-csv").onclick = () => downloadResult("csv");
+                document.getElementById("dl-feather").onclick = () => downloadResult("feather");
+              }
+            } else if (j.status === "cancelled") {
+              document.getElementById("proc-status").textContent = "⏹️ " + (j.status_text || "Прервано");
+            } else {
+              document.getElementById("proc-status").textContent = "❌ " + (j.error || j.status_text);
+            }
+          }
+        });
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("proc-cancel").addEventListener("click", () => {
+      if (currentJobId) fetch(withBase("/api/job/" + currentJobId), { method: "DELETE" });
+    });
+    document.getElementById("reset-btn").addEventListener("click", () => {
+      document.getElementById("result-box").style.display = "none";
+      document.getElementById("process-box").style.display = "none";
+      document.getElementById("confirm-card").style.display = "none";
+      toast("Сброшено", "info");
+    });
+
+    async function downloadResult(format) {
+      try {
+        const r = await fetch(withBase("/llm/gigachat/api/download"), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ job_id: currentJobId, format }),
+        });
+        if (!r.ok) { toast("Ошибка загрузки", "error"); return; }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = "gigachat_results_" + new Date().toISOString().replace(/[:.]/g, "") + "." + (format === "xlsx" ? "xlsx" : format);
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    }
+  }
+
+  function boot() {
+    loadFeatherList();
+    loadTemplates();
+    loadModels();
+    bindUI();
+    resumeIfActive();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

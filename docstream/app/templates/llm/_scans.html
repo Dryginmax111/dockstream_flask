@@ -1,0 +1,270 @@
+{# /llm/scans — OCR processing of scans #}
+{% if not local_mode_available %}
+<div class="alert alert-warn">
+  <span class="alert-icon">⚠️</span>
+  <div class="alert-text">Обработка сканов требует локальной vLLM модели (Nanonets/Qwen-VL). Переключитесь на GigaChat или запустите локальную модель.</div>
+</div>
+{% else %}
+<div class="card">
+  <div class="card-title">📁 Выбор папки</div>
+  <div class="form-row">
+    <label class="form-checkbox">
+      <input type="checkbox" id="use-all-files">
+      <label for="use-all-files">📁 Все файлы (показывать папки из всей базовой директории, не только из папки сканов)</label>
+    </label>
+  </div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">Выберите папку:</label>
+      <select class="form-select" id="folder-select"><option value="">— загрузка... —</option></select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="start-btn">🚀 Начать обработку (vLLM)</button>
+    </div>
+  </div>
+</div>
+
+<div class="collapsible expanded">
+  <div class="collapsible-header"><span>⚙️ Настройки</span><span class="chevron">▶</span></div>
+  <div class="collapsible-body">
+    <div class="cols-3">
+      <div>
+        <div class="form-row"><label class="form-label">Максимум файлов</label><input type="number" class="form-input" id="max-files" min="1" max="10000" value="1000"></div>
+        <div class="form-row"><label class="form-label">Максимум страниц на файл</label><input type="number" class="form-input" id="max-pages" min="1" max="500" value="3"></div>
+        <div class="form-row"><label class="form-label">⏱️ Таймаут файла (сек, 0 = 1800)</label><input type="number" class="form-input" id="file-timeout" min="0" max="7200" value="0"></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="skip-errors" checked><label for="skip-errors">Пропускать ошибки</label></label></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="save-content" checked><label for="save-content">Сохранять текст</label></label></div>
+      </div>
+      <div>
+        <div class="form-row"><label class="form-label">Качество: DPI</label><select class="form-select" id="dpi"><option value="1.0">1.0</option><option value="1.5">1.5</option><option value="2.0" selected>2.0</option><option value="3.0">3.0</option></select></div>
+        <div class="form-row"><label class="form-label">Макс. размер изображения</label><select class="form-select" id="max-img"><option value="512">512</option><option value="768">768</option><option value="1024" selected>1024</option><option value="1536">1536</option></select></div>
+        <div class="form-row"><label class="form-label">Параллельные запросы</label><select class="form-select" id="max-conc"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="enable-ckpt" checked><label for="enable-ckpt">Включить чекпоинты</label></label></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="save-partial" checked><label for="save-partial">Сохранять промежуточные результаты</label></label></div>
+      </div>
+      <div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="check-rotation" checked><label for="check-rotation">🔄 Автоопределение поворота</label></label></div>
+        <div class="form-row"><label class="form-label">🔍 Режим проверки галлюцинаций</label><select class="form-select" id="halluc-mode"><option value="Проверять и отбрасывать">Проверять и отбрасывать</option><option value="Проверять, но сохранять">Проверять, но сохранять</option><option value="Отключить проверку" selected>Отключить проверку</option></select></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="force-reprocess"><label for="force-reprocess">🔄 Принудительная обработка (игнорировать чекпоинт)</label></label></div>
+        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="use-fast-ext"><label for="use-fast-ext">⚡ Быстрое извлечение для текстовых PDF</label></label></div>
+      </div>
+    </div>
+    <div class="form-row mt-1"><label class="form-label">Ключевые слова (через запятую):</label><input type="text" class="form-input" id="keywords"></div>
+    <div class="form-row"><label class="form-label">Режим фильтрации</label><select class="form-select" id="filter-mode"><option>Исключить файлы, содержащие слова</option><option>Включить только файлы, содержащие слова</option></select></div>
+  </div>
+</div>
+
+<div id="scan-progress" style="display:none" class="card">
+  <div class="card-title"><span class="live-dot running"></span> <span id="scan-status-text">Запуск...</span></div>
+  <div class="progress mt-1"><div class="progress-bar" id="scan-bar" style="width: 0%"></div></div>
+  <div class="small muted mt-1" id="scan-current"></div>
+  <div id="scan-log" class="log-container mt-2"></div>
+  <div class="btn-row mt-1"><button class="btn btn-danger" id="scan-cancel">⏹️ СТОП</button></div>
+</div>
+
+<div id="scan-results" style="display:none" class="card">
+  <div class="card-title">📊 Статистика и результаты</div>
+  <div id="scan-stats"></div>
+  <div class="btn-row mt-1">
+    <a class="btn" id="download-feather-btn" href="#">📥 Feather (промежуточный)</a>
+    <a class="btn" id="download-excel-btn" href="#">📊 Excel (финальный)</a>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const r = await fetch(withBase(url), opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[scans] fetch error", url, r.status, txt.slice(0, 300));
+      throw new Error("HTTP " + r.status + " на " + url + ": " + txt.slice(0, 200));
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("folder-select");
+  const ua = document.getElementById("use-all-files");
+  const LS_KEY = "docstream_scan_job";
+  let currentJobId = null;
+
+  async function loadFolders() {
+    fs.innerHTML = '<option value="">— загрузка... —</option>';
+    try {
+      const d = await fetchJSON("/llm/scans/api/folders?all=" + ua.checked);
+      const folders = Array.isArray(d.folders) ? d.folders : [];
+      fs.innerHTML = folders.map(f => `<option value="${f}">${f === "." ? "(корневая папка)" : f}</option>`).join("") || '<option value="">— нет папок —</option>';
+    } catch (e) {
+      fs.innerHTML = '<option value="">— ошибка загрузки —</option>';
+      toast("Не удалось загрузить папки: " + e.message, "error");
+    }
+  }
+
+  // ────── ПОКАЗ ЗАДАЧИ (running / pending / недавно завершённая) ──────
+  function showJobPanel() {
+    document.getElementById("scan-progress").style.display = "block";
+  }
+  function hideJobPanel() {
+    document.getElementById("scan-progress").style.display = "none";
+  }
+
+  function renderResultsFromJob(j) {
+    if (!j || !j.result) return;
+    if (j.result.results_path || j.result.processed) {
+      document.getElementById("scan-results").style.display = "block";
+      document.getElementById("scan-stats").innerHTML =
+        "Обработано: <strong>" + (j.result.processed || 0) + "</strong> файлов";
+      if (j.result.results_path) {
+        document.getElementById("download-feather-btn").href =
+          withBase("/file-manager/api/download?path=" + encodeURIComponent(j.result.results_path));
+      }
+      if (j.result.excel_path) {
+        document.getElementById("download-excel-btn").href =
+          withBase("/file-manager/api/download?path=" + encodeURIComponent(j.result.excel_path));
+      }
+    }
+  }
+
+  function attachToJob(jobId, initial = null) {
+    currentJobId = jobId;
+    sessionStorage.setItem(LS_KEY, jobId);
+    showJobPanel();
+    document.getElementById("scan-log").innerHTML = "";
+
+    if (initial) {
+      document.getElementById("scan-bar").style.width = Math.round((initial.progress || 0) * 100) + "%";
+      document.getElementById("scan-status-text").textContent = initial.status_text || initial.status;
+      renderResultsFromJob(initial);
+    } else {
+      document.getElementById("scan-bar").style.width = "0%";
+      document.getElementById("scan-status-text").textContent = "♻️ Восстановление...";
+    }
+
+    pollJob(jobId, {
+      interval: 1200,
+      onUpdate: (j) => {
+        document.getElementById("scan-bar").style.width = Math.round(j.progress * 100) + "%";
+        document.getElementById("scan-status-text").textContent = j.status_text;
+      },
+      onLog: (lines) => lines.forEach(l => document.getElementById("scan-log").insertAdjacentHTML("beforeend", renderLogLine(l))),
+      onDone: (j) => {
+        sessionStorage.removeItem(LS_KEY);
+        if (j.status === "done") {
+          document.getElementById("scan-status-text").textContent = "✅ " + (j.status_text || "Готово");
+          document.getElementById("scan-bar").style.width = "100%";
+          renderResultsFromJob(j);
+          toast("✅ Обработка сканов завершена", "success");
+        } else if (j.status === "cancelled") {
+          document.getElementById("scan-status-text").textContent = "⏹️ " + (j.status_text || "Прервано");
+          toast("⏹️ Обработка отменена", "warn");
+        } else {
+          document.getElementById("scan-status-text").textContent = "❌ " + (j.error || j.status_text);
+          toast("❌ " + (j.error || j.status_text), "error");
+        }
+      }
+    });
+  }
+
+  async function resumeIfActive() {
+    // 1. sessionStorage — быстро
+    const stored = sessionStorage.getItem(LS_KEY);
+    if (stored) {
+      try {
+        const r = await fetch(withBase("/api/job/" + stored));
+        if (r.ok) {
+          const j = await r.json();
+          // Подключаемся и к running, и к недавно завершённой, чтобы показать результат
+          const isRecentFinished = ["done", "error", "cancelled"].includes(j.status) &&
+            (Date.now() / 1000 - (j.finished_at || 0)) < 1800;
+          if (["running", "pending"].includes(j.status) || isRecentFinished) {
+            attachToJob(stored, j);
+            return;
+          }
+        }
+      } catch (e) {}
+      sessionStorage.removeItem(LS_KEY);
+    }
+
+    // 2. Fallback: спросим сервер — есть ли активная или недавно завершённая задача
+    try {
+      const d = await fetchJSON("/api/jobs?kind=scan_ocr&include_finished=1&limit=10");
+      const jobs = Array.isArray(d.jobs) ? d.jobs : [];
+      const active = jobs.find(j => j.status === "running" || j.status === "pending");
+      if (active) { attachToJob(active.id, active); return; }
+      const recent = jobs.find(j =>
+        ["done", "error", "cancelled"].includes(j.status) && j.is_recent
+      );
+      if (recent) {
+        // Показываем результат, но НЕ подписываемся на поллинг (он уже завершён)
+        currentJobId = recent.id;
+        showJobPanel();
+        document.getElementById("scan-bar").style.width = "100%";
+        document.getElementById("scan-status-text").textContent =
+          recent.status === "done" ? "✅ " + (recent.status_text || "Готово")
+          : recent.status === "cancelled" ? "⏹️ Отменено"
+          : "❌ " + (recent.error || recent.status_text);
+        renderResultsFromJob(recent);
+      }
+    } catch (e) {}
+  }
+  // ────── /ПОКАЗ ЗАДАЧИ ──────
+
+  function bindStartButton() {
+    document.getElementById("start-btn").addEventListener("click", async () => {
+      const folder = fs.value;
+      if (!folder) { toast("Выберите папку", "warn"); return; }
+      const data = {
+        folder, use_all_files: ua.checked,
+        max_files: parseInt(document.getElementById("max-files").value),
+        max_pages: parseInt(document.getElementById("max-pages").value),
+        file_timeout: parseInt(document.getElementById("file-timeout").value),
+        skip_errors: document.getElementById("skip-errors").checked,
+        save_content: document.getElementById("save-content").checked,
+        dpi_matrix: parseFloat(document.getElementById("dpi").value),
+        max_image_size: parseInt(document.getElementById("max-img").value),
+        max_concurrent: parseInt(document.getElementById("max-conc").value),
+        check_rotation: document.getElementById("check-rotation").checked,
+        hallucination_mode: document.getElementById("halluc-mode").value,
+        force_reprocess: document.getElementById("force-reprocess").checked,
+        save_partial: document.getElementById("save-partial").checked,
+        enable_checkpoint: document.getElementById("enable-ckpt").checked,
+        use_fast_extraction: document.getElementById("use-fast-ext").checked,
+        keywords: document.getElementById("keywords").value,
+        filter_mode: document.getElementById("filter-mode").value,
+      };
+      showJobPanel();
+      document.getElementById("scan-results").style.display = "none";
+      document.getElementById("scan-log").innerHTML = "";
+      document.getElementById("scan-bar").style.width = "0%";
+      document.getElementById("scan-status-text").textContent = "Запуск...";
+      try {
+        const d = await fetchJSON("/llm/scans/api/start", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+        });
+        if (d.error) { toast(d.error, "error"); hideJobPanel(); return; }
+        attachToJob(d.job_id, d);
+      } catch (e) { toast("Ошибка: " + e.message, "error"); hideJobPanel(); }
+    });
+
+    document.getElementById("scan-cancel").addEventListener("click", () => {
+      if (currentJobId) fetch(withBase("/api/job/" + currentJobId), { method: "DELETE" });
+    });
+  }
+
+  function boot() {
+    loadFolders();
+    ua.addEventListener("change", loadFolders);
+    bindStartButton();
+    // даём DOM чуть времени, чтобы resumeIfActive не гонялся с loadFolders
+    setTimeout(resumeIfActive, 50);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+{% endif %}

@@ -1,0 +1,200 @@
+{# Step 3: Results — load feather + export + preview + OCR merge #}
+<div class="card">
+  <div class="card-title">💾 Загрузка DataFrame</div>
+  <div class="cols-3-1">
+    <div class="form-row">
+      <label class="form-label">Выберите файл для загрузки:</label>
+      <select class="form-select" id="feather-select">
+        <option value="">— загрузка... —</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-primary btn-block" id="load-feather-btn" disabled>🔄 Загрузить</button>
+    </div>
+  </div>
+</div>
+
+<div id="results-empty" class="card empty-state" style="display:none">
+  <div class="empty-icon">📭</div>
+  <div class="empty-text">Нет сохранённых feather-файлов. Сначала обработайте документы.</div>
+</div>
+
+<div id="results-loaded" style="display:none">
+  <div class="card">
+    <div class="card-title">📋 Загружено документов: <span id="row-count">—</span> <span id="preview-info" class="muted small"></span></div>
+    <div class="cols-3">
+      <div class="form-row"><label class="form-label">&nbsp;</label><button class="btn btn-block" id="export-csv-btn">📥 Экспорт в CSV</button></div>
+      <div class="form-row"><label class="form-label">&nbsp;</label><button class="btn btn-block" id="export-xlsx-btn">📊 Экспорт в Excel</button></div>
+      <div class="form-row"><label class="form-label">&nbsp;</label><button class="btn btn-block" id="save-new-feather-btn">💾 Сохранить новый Feather</button></div>
+    </div>
+    <div class="divider"></div>
+    <div class="table-wrap" style="max-height:400px; overflow:auto;">
+      <table class="data-table" id="preview-table">
+        <thead><tr id="preview-head"></tr></thead>
+        <tbody id="preview-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title">📷 OCR-объединение</div>
+    <p class="muted small">Подставить распознанный OCR-текст в строки с типом "СКАН".</p>
+    <button class="btn btn-primary" id="merge-ocr-btn">📷 Подставить текст OCR в сканы</button>
+    <div id="merge-ocr-result" class="mt-1"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const finalUrl = withBase(url);
+    const r = await fetch(finalUrl, opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[results] fetch error", finalUrl, r.status, txt.slice(0, 300));
+      throw new Error(`HTTP ${r.status} на ${finalUrl}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("feather-select");
+  const lb = document.getElementById("load-feather-btn");
+  const emptyBox = document.getElementById("results-empty");
+  const loadedBox = document.getElementById("results-loaded");
+  const rc = document.getElementById("row-count");
+  const ph = document.getElementById("preview-head");
+  const pb = document.getElementById("preview-body");
+  let currentName = null;
+
+  async function loadList() {
+    fs.innerHTML = '<option value="">— загрузка... —</option>';
+    lb.disabled = true;
+    try {
+      const d = await fetchJSON("/files/api/feather-files");
+      const files = Array.isArray(d.files) ? d.files : [];
+      if (!files.length) {
+        fs.innerHTML = '<option value="">— нет файлов —</option>';
+        emptyBox.style.display = "block";
+        if (d.error) toast("Ошибка сервера: " + d.error, "error");
+        return;
+      }
+      fs.innerHTML = files.map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ, ${f.modified})</option>`).join("");
+      lb.disabled = false;
+      emptyBox.style.display = "none";
+    } catch (e) {
+      fs.innerHTML = '<option value="">— ошибка загрузки —</option>';
+      toast("Не удалось загрузить список: " + e.message, "error");
+      console.error("[results] loadList failed", e);
+    }
+  }
+
+  function boot() {
+    loadList();
+
+    lb.addEventListener("click", async () => {
+      const name = fs.value;
+      if (!name) return;
+      showLoading("Загрузка " + name + "...");
+      try {
+        const d = await fetchJSON("/files/api/load-feather", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentName = name;
+        rc.textContent = d.rows;
+        const pi = document.getElementById("preview-info");
+        if (pi) {
+          const total = d.total_rows || d.rows || 0;
+          const lim = d.preview_limit || 100;
+          pi.textContent = total > lim ? ` (показано ${lim} из ${total})` : "";
+        }
+        ph.innerHTML = d.columns.map(c => `<th>${c}</th>`).join("");
+        pb.innerHTML = d.preview.map(row => `<tr>${d.columns.map(c => `<td>${escapeHtml(row[c] === null || row[c] === undefined ? "" : String(row[c]))}</td>`).join("")}</tr>`).join("");
+        emptyBox.style.display = "none";
+        loadedBox.style.display = "block";
+        toast(`Загружено ${d.rows} документов`, "success");
+      } catch (e) {
+        toast("Ошибка загрузки: " + e.message, "error");
+      } finally { hideLoading(); }
+    });
+
+    document.getElementById("export-csv-btn").addEventListener("click", async () => {
+      if (!currentName) return;
+      try {
+        const r = await fetch(withBase("/files/api/export"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: currentName, format: "csv" }),
+        });
+        if (!r.ok) { toast("Ошибка экспорта: HTTP " + r.status, "error"); return; }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `documents_${new Date().toISOString().replace(/[:.]/g, "")}.csv`; a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("export-xlsx-btn").addEventListener("click", async () => {
+      if (!currentName) return;
+      try {
+        const r = await fetch(withBase("/files/api/export"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: currentName, format: "xlsx" }),
+        });
+        if (!r.ok) { toast("Ошибка экспорта: HTTP " + r.status, "error"); return; }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `documents_${new Date().toISOString().replace(/[:.]/g, "")}.xlsx`; a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("save-new-feather-btn").addEventListener("click", async () => {
+      if (!currentName) return;
+      try {
+        const d = await fetchJSON("/files/api/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: currentName, format: "feather" }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        toast("Сохранено: " + d.filename, "success");
+        loadList();
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+    });
+
+    document.getElementById("merge-ocr-btn").addEventListener("click", async () => {
+      if (!currentName) return;
+      showLoading("Подстановка OCR...");
+      try {
+        const d = await fetchJSON("/files/api/merge-ocr", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: currentName }),
+        });
+        const box = document.getElementById("merge-ocr-result");
+        if (d.error) { box.innerHTML = `<div class="alert alert-error">❌ ${d.error}</div>`; return; }
+        if (d.hit > 0) {
+          box.innerHTML = `<div class="alert alert-success">✅ Текст OCR подставлен: ${d.hit} из ${d.total} сканов. Новый файл: <code>${d.saved}</code></div>`;
+          toast("OCR-текст подставлен", "success");
+          loadList();
+        } else {
+          box.innerHTML = `<div class="alert alert-warn">⚠️ Совпадений нет: сканов в таблице ${d.total}.</div>`;
+        }
+      } catch (e) { toast("Ошибка: " + e.message, "error"); }
+      finally { hideLoading(); }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>

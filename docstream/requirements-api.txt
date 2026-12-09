@@ -1,0 +1,43 @@
+# ======================================================
+# DocStream (Flask) — минимальный режим (работа только через API)
+# ======================================================
+# Используется, когда локальная LLM (vLLM) НЕ запускается,
+# а извлечение идёт через GigaChat / внешний OpenAI-совместимый
+# сервис по HTTP.
+#
+# В этом режиме НЕ устанавливаются:
+#   vllm, torch, transformers, xgrammar, mistral-common,
+#   sentence-transformers, datasets, xformers, flash-attn
+# ======================================================
+
+# --- Ядро (Flask вместо Streamlit) ---
+Flask>=2.3.0
+Werkzeug>=2.3.0
+ipywidgets>=7.0.0
+IPython>=7.0.0
+
+# --- Данные ---
+pandas>=2.0.0
+numpy>=1.24.0
+pyarrow>=14.0.0          # pandas.to_feather / read_feather
+openpyxl>=3.1.0          # styled Excel export
+
+# --- HTTP ---
+requests>=2.31.0
+aiohttp>=3.9.0
+
+# --- Env / config ---
+python-dotenv>=1.0.0
+pyyaml>=6.0
+
+# --- Документы (feather → PDF-парсинг) ---
+pymupdf>=1.23.0
+pillow>=10.0.0
+
+# --- Прогресс / утилиты ---
+tqdm>=4.66.0
+packaging>=23.0
+psutil>=5.9.0
+
+# --- Импорт-маппинг для установщика (нужен чтобы kickstart-installer корректно работал) ---
+# — нет дополнительных зависимостей

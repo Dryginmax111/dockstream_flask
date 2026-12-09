@@ -1,0 +1,204 @@
+{# Search page #}
+<div class="card">
+  <div class="card-title">🔍 Поиск по загруженным документам</div>
+  <div class="cols-4-1-1">
+    <div class="form-row">
+      <label class="form-label">Выберите DataFrame для поиска:</label>
+      <select class="form-select" id="search-feather-select">
+        <option value="">— загрузка... —</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block" id="search-load-btn" disabled>🔄 Загрузить</button>
+    </div>
+    <div class="form-row">
+      <label class="form-label">&nbsp;</label>
+      <button class="btn btn-block btn-danger" id="search-clear-btn">🗑️ Очистить</button>
+    </div>
+  </div>
+  <div id="search-loaded-info" class="alert alert-info" style="display:none"></div>
+</div>
+
+<div id="search-form" style="display:none">
+  <div class="card">
+    <div class="card-title">Тип поиска</div>
+    <div class="form-radio-group" id="search-type-group">
+      <label class="form-radio selected"><input type="radio" name="search-type" value="exact" checked> Точное совпадение</label>
+      <label class="form-radio"><input type="radio" name="search-type" value="any"> Любое из слов</label>
+      <label class="form-radio"><input type="radio" name="search-type" value="all"> Все слова в одном месте</label>
+    </div>
+    <div class="form-hint">Точное — поиск фразы целиком · Любое — документы, содержащие хотя бы одно слово · Все — документы, где в одном фрагменте встречаются все слова</div>
+    <div class="divider"></div>
+    <div class="cols-3-1">
+      <div class="form-row">
+        <label class="form-label">Введите поисковый запрос:</label>
+        <input type="text" class="form-input" id="search-query" placeholder="Введите слова для поиска...">
+      </div>
+      <div class="form-row">
+        <label class="form-label">&nbsp;</label>
+        <button class="btn btn-primary btn-block" id="search-btn">🔎 Найти</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="search-results-box" style="display:none">
+    <div class="card">
+      <div class="card-title">📊 Результаты поиска</div>
+      <div id="search-results-summary"></div>
+      <div class="btn-row mt-1">
+        <button class="btn" id="download-zip-btn">📦 Скачать все результаты (ZIP)</button>
+      </div>
+    </div>
+    <div id="search-results-list"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  async function fetchJSON(url, opts) {
+    const finalUrl = withBase(url);
+    const r = await fetch(finalUrl, opts);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => "");
+      console.error("[search] fetch error", finalUrl, r.status, txt.slice(0, 300));
+      throw new Error(`HTTP ${r.status} на ${finalUrl}: ${txt.slice(0, 200)}`);
+    }
+    return r.json();
+  }
+
+  const fs = document.getElementById("search-feather-select");
+  const lb = document.getElementById("search-load-btn");
+  const cb = document.getElementById("search-clear-btn");
+  const form = document.getElementById("search-form");
+  const loadedInfo = document.getElementById("search-loaded-info");
+  const searchBtn = document.getElementById("search-btn");
+  const resultsBox = document.getElementById("search-results-box");
+  const resultsSummary = document.getElementById("search-results-summary");
+  const resultsList = document.getElementById("search-results-list");
+  const downloadZipBtn = document.getElementById("download-zip-btn");
+  let currentName = null;
+  let lastZipPath = null;
+
+  async function loadList() {
+    fs.innerHTML = '<option value="">— загрузка... —</option>';
+    lb.disabled = true;
+    try {
+      const d = await fetchJSON("/files/api/feather-files");
+      const files = Array.isArray(d.files) ? d.files : [];
+      if (!files.length) {
+        fs.innerHTML = '<option value="">— нет файлов —</option>';
+        if (d.error) toast("Ошибка сервера: " + d.error, "error");
+        return;
+      }
+      fs.innerHTML = files.map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ)</option>`).join("");
+      lb.disabled = false;
+    } catch (e) {
+      fs.innerHTML = '<option value="">— ошибка загрузки —</option>';
+      toast("Не удалось загрузить список: " + e.message, "error");
+      console.error("[search] loadList failed", e);
+    }
+  }
+
+  function boot() {
+    loadList();
+
+    $$("input[name='search-type']").forEach(r => {
+      r.addEventListener("change", () => {
+        $$(".form-radio", document.getElementById("search-type-group")).forEach(l => l.classList.remove("selected"));
+        r.closest(".form-radio").classList.add("selected");
+      });
+    });
+
+    lb.addEventListener("click", async () => {
+      const name = fs.value;
+      if (!name) return;
+      showLoading("Загрузка " + name + "...");
+      try {
+        const d = await fetchJSON("/files/api/load-feather", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        currentName = name;
+        loadedInfo.style.display = "flex";
+        loadedInfo.innerHTML = `✅ Загружено ${d.rows} документов из <code>${name}</code>`;
+        form.style.display = "block";
+        toast(`Загружено ${d.rows} документов`, "success");
+      } catch (e) {
+        toast("Ошибка загрузки: " + e.message, "error");
+      } finally { hideLoading(); }
+    });
+
+    cb.addEventListener("click", () => {
+      currentName = null;
+      form.style.display = "none";
+      resultsBox.style.display = "none";
+      loadedInfo.style.display = "none";
+      toast("Данные очищены", "info");
+    });
+
+    searchBtn.addEventListener("click", async () => {
+      if (!currentName) return;
+      const q = document.getElementById("search-query").value.trim();
+      const type = document.querySelector("input[name='search-type']:checked").value;
+      if (!q) { toast("Введите поисковый запрос", "warn"); return; }
+      showLoading("Поиск...");
+      try {
+        const d = await fetchJSON("/files/api/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: currentName, query: q, search_type: type }),
+        });
+        if (d.error) { toast(d.error, "error"); return; }
+        lastZipPath = d.zip_path;
+        resultsSummary.innerHTML = d.count > 0
+          ? `✅ Найдено <strong>${d.count}</strong> документов по запросу "<code>${q}</code>"`
+          : `⚠️ Ничего не найдено`;
+        if (d.results.length) {
+          resultsList.innerHTML = d.results.map(r => `
+            <div class="card">
+              <div class="card-row">
+                <span class="file-type-badge">${r.file_type || ""}</span>
+                <strong>${escapeHtml(r.file_name || "")}</strong>
+                <span class="badge">${r.document_type || ""}</span>
+                <span class="badge accent">совпадений: ${r.match_count}</span>
+                <a class="btn btn-sm btn-ghost" href="${withBase("/files/api/search/download-file?path=" + encodeURIComponent(r.file_path))}">📥 Скачать файл</a>
+              </div>
+              ${r.highlights && r.highlights.length ? `
+                <div class="collapsible expanded">
+                  <div class="collapsible-header">
+                    <span>🔍 Найденные фрагменты (${r.highlights.length})</span>
+                    <span class="chevron">▶</span>
+                  </div>
+                  <div class="collapsible-body">
+                    ${r.highlights.map(h => `<div class="code-block mt-1">${escapeHtml(h.text || "")}</div>`).join("")}
+                  </div>
+                </div>` : ""}
+            </div>
+          `).join("");
+          initCollapsibles();
+        } else {
+          resultsList.innerHTML = "";
+        }
+        resultsBox.style.display = "block";
+        downloadZipBtn.style.visibility = lastZipPath ? "visible" : "hidden";
+      } catch (e) {
+        toast("Ошибка поиска: " + e.message, "error");
+      } finally { hideLoading(); }
+    });
+
+    downloadZipBtn.addEventListener("click", () => {
+      if (!lastZipPath) return;
+      window.location.href = withBase("/files/api/search/download-zip?path=" + encodeURIComponent(lastZipPath));
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
