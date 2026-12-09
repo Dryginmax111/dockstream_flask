@@ -1,0 +1,15 @@
+{
+  "name": "nanonets:Nanonets-OCR2-3B",
+  "family": "nanonets",
+  "description": "Конфигурация для модели nanonets:Nanonets-OCR2-3B",
+  "type": "vision",
+  "path": "/home/datalab/nfs/models/nanonets/nanonets:Nanonets-OCR2-3B",
+  "vllm_params": {
+    "max_model_len": 30000,
+    "gpu_memory_utilization": 0.85,
+    "dtype": "bfloat16",
+    "limit_mm_per_prompt": "image=1"
+  },
+  "base_memory_requirement_gb": 8,
+  "ocr_capable": true
+}
