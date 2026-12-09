@@ -19,23 +19,59 @@
   <h1 class="page-title"><span class="icon">🧠</span> Установка языковых моделей</h1>
 </div>
 
+{# ═══ ФИЧА 1: КРАСИВЫЙ СЕЛЕКТОР ТИПА ИНСТАЛЛЕРА (Полная / Только API) ═══ #}
+<div class="card">
+  <div class="card-title">🎯 Тип установки</div>
+  <div class="muted small mb-2">Выберите режим установки. Это определит, какие модели будут рекомендованы и нужны для вашей конфигурации.</div>
+  <div class="installer-types" id="installer-types">
+    <div class="installer-type-card" data-install-type="full">
+      <div class="itc-icon">🚀</div>
+      <div class="itc-title">Полная версия</div>
+      <div class="itc-desc">Локальная LLM (Qwen) для извлечения сущностей + мультимодальная OCR-модель (Nanonets) для распознавания сканов. Полностью автономная обработка без внешних API.</div>
+      <div class="itc-meta">
+        <span class="badge badge-info">Qwen3-14B</span>
+        <span class="badge badge-info">Nanonets-OCR</span>
+        <span class="badge">~29 ГБ</span>
+        <span class="badge badge-success">vLLM</span>
+      </div>
+    </div>
+    <div class="installer-type-card" data-install-type="api">
+      <div class="itc-icon">🤖</div>
+      <div class="itc-title">Только под API</div>
+      <div class="itc-desc">Обработка через GigaChat API — локальные модели не требуются. Достаточно настроить токен SberOSC. Минимальный объём установки, подходит для серверов без GPU.</div>
+      <div class="itc-meta">
+        <span class="badge badge-info">GigaChat API</span>
+        <span class="badge">~0 ГБ</span>
+        <span class="badge badge-warn">без GPU</span>
+        <span class="badge badge-success">Tesseract OCR</span>
+      </div>
+    </div>
+  </div>
+  <div class="installer-mode-banner mode-full" id="mode-banner-full">
+    <span>✅</span><span><strong>Полная версия.</strong> Будут установлены локальные модели для извлечения сущностей и OCR сканов. Tesseract также доступен как fallback.</span>
+  </div>
+  <div class="installer-mode-banner mode-api" id="mode-banner-api">
+    <span>ℹ️</span><span><strong>API-режим.</strong> Локальные LLM-модели не требуются — извлечение сущностей через GigaChat. Для сканов используется Tesseract OCR (всегда доступен). Можете пропустить установку моделей ниже.</span>
+  </div>
+</div>
+
 <div class="card">
   <div class="card-title">🧹 Управление моделями</div>
   <div class="alert alert-warn"><span class="alert-icon">⚠️</span><div class="alert-text">Внимание! Действие удаления безвозвратно удалит выбранную модель.</div></div>
   <div id="installed-list"></div>
 </div>
 
-<div class="card">
+<div class="card" id="standard-models-card">
   <div class="card-title">📦 Стандартные модели</div>
   <div class="grid grid-cols-2" id="standard-list"></div>
 </div>
 
-<div class="card">
+<div class="card" id="custom-models-card">
   <div class="card-title">📦 Установленные кастомные модели</div>
   <div class="grid grid-cols-2" id="custom-list"></div>
 </div>
 
-<div class="card">
+<div class="card" id="custom-form-card">
   <div class="card-title">🔧 Установка пользовательских моделей</div>
   <div class="muted small mb-2">Укажите название папки (куда сохранить модель) и ссылки SberOSC — по одной на строку.</div>
   <div id="custom-form"></div>
@@ -83,6 +119,44 @@
   let standardModelsCache = [];
   let currentJobId = null;
   const LS_KEY = "docstream_install_job";
+  const LS_TYPE = "docstream_install_type";
+
+  // ═══ ФИЧА 1: селектор типа инсталлера ═══
+  function applyInstallType(type) {
+    localStorage.setItem(LS_TYPE, type);
+    document.querySelectorAll("#installer-types .installer-type-card").forEach(c => {
+      c.classList.toggle("selected", c.dataset.installType === type);
+    });
+    document.getElementById("mode-banner-full").classList.toggle("show", type === "full");
+    document.getElementById("mode-banner-api").classList.toggle("show", type === "api");
+    // В API-режиме — скрываем блоки локальных моделей (но оставляем доступными, если пользователь явно хочет)
+    const apiMode = type === "api";
+    const stdCard = document.getElementById("standard-models-card");
+    const custCard = document.getElementById("custom-models-card");
+    const custFormCard = document.getElementById("custom-form-card");
+    if (apiMode) {
+      stdCard.style.opacity = "0.45";
+      custCard.style.opacity = "0.45";
+      custFormCard.style.opacity = "0.45";
+      stdCard.querySelector(".card-title").innerHTML = "📦 Стандартные модели <span class='badge badge-warn tiny'>не требуются в API-режиме</span>";
+    } else {
+      stdCard.style.opacity = "1";
+      custCard.style.opacity = "1";
+      custFormCard.style.opacity = "1";
+      stdCard.querySelector(".card-title").innerHTML = "📦 Стандартные модели";
+    }
+    // Снимаем галочки локальных моделей при переключении в API
+    if (apiMode) {
+      qwenSelected = false; nanonetsSelected = false;
+      document.querySelectorAll("[data-install-key]").forEach(cb => { cb.checked = false; });
+      updateSummary();
+    }
+  }
+  document.querySelectorAll("#installer-types .installer-type-card").forEach(card => {
+    card.addEventListener("click", () => applyInstallType(card.dataset.installType));
+  });
+  // восстанавливаем выбор
+  applyInstallType(localStorage.getItem(LS_TYPE) || "full");
 
   async function load() {
     let inst, std, tok, free;
