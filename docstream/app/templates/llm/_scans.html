@@ -1,10 +1,22 @@
 {# /llm/scans — OCR processing of scans #}
-{% if not local_mode_available %}
-<div class="alert alert-warn">
-  <span class="alert-icon">⚠️</span>
-  <div class="alert-text">Обработка сканов требует локальной vLLM модели (Nanonets/Qwen-VL). Переключитесь на GigaChat или запустите локальную модель.</div>
+{# ФИЧА 3: Tesseract ВСЕГДА доступен для извлечения сущностей, даже без vLLM #}
+
+<div class="card">
+  <div class="card-title">🔤 Движок OCR</div>
+  <div class="muted small mb-2">Tesseract доступен всегда (даже без локальной LLM). vLLM-модель — только если запущена локальная модель (Nanonets/Qwen-VL).</div>
+  <div class="form-radio-group" id="ocr-engine-group">
+    <label class="form-radio" data-engine="tesseract">
+      <input type="radio" name="ocr-engine" value="tesseract" checked>
+      <span>🔤 Tesseract (всегда)</span>
+    </label>
+    <label class="form-radio" data-engine="vllm" id="engine-vllm-label">
+      <input type="radio" name="ocr-engine" value="vllm">
+      <span>🤖 vLLM (локальная модель)</span>
+    </label>
+  </div>
+  <div class="mt-1" id="tess-status"></div>
 </div>
-{% else %}
+
 <div class="card">
   <div class="card-title">📁 Выбор папки</div>
   <div class="form-row">
@@ -20,7 +32,7 @@
     </div>
     <div class="form-row">
       <label class="form-label">&nbsp;</label>
-      <button class="btn btn-primary btn-block" id="start-btn">🚀 Начать обработку (vLLM)</button>
+      <button class="btn btn-primary btn-block" id="start-btn">🚀 Начать обработку</button>
     </div>
   </div>
 </div>
@@ -37,17 +49,17 @@
         <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="save-content" checked><label for="save-content">Сохранять текст</label></label></div>
       </div>
       <div>
-        <div class="form-row"><label class="form-label">Качество: DPI</label><select class="form-select" id="dpi"><option value="1.0">1.0</option><option value="1.5">1.5</option><option value="2.0" selected>2.0</option><option value="3.0">3.0</option></select></div>
-        <div class="form-row"><label class="form-label">Макс. размер изображения</label><select class="form-select" id="max-img"><option value="512">512</option><option value="768">768</option><option value="1024" selected>1024</option><option value="1536">1536</option></select></div>
-        <div class="form-row"><label class="form-label">Параллельные запросы</label><select class="form-select" id="max-conc"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>
-        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="enable-ckpt" checked><label for="enable-ckpt">Включить чекпоинты</label></label></div>
+        <div class="form-row" id="tess-lang-row"><label class="form-label">🔤 Язык Tesseract</label><select class="form-select" id="tess-lang"><option value="rus">rus</option><option value="rus+eng">rus+eng</option><option value="eng">eng</option></select></div>
+        <div class="form-row" id="dpi-row"><label class="form-label">Качество: DPI</label><select class="form-select" id="dpi"><option value="1.0">1.0</option><option value="1.5">1.5</option><option value="2.0" selected>2.0</option><option value="3.0">3.0</option></select></div>
+        <div class="form-row" id="max-img-row"><label class="form-label">Макс. размер изображения</label><select class="form-select" id="max-img"><option value="512">512</option><option value="768">768</option><option value="1024" selected>1024</option><option value="1536">1536</option></select></div>
+        <div class="form-row" id="max-conc-row"><label class="form-label">Параллельные запросы</label><select class="form-select" id="max-conc"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>
         <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="save-partial" checked><label for="save-partial">Сохранять промежуточные результаты</label></label></div>
       </div>
       <div>
-        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="check-rotation" checked><label for="check-rotation">🔄 Автоопределение поворота</label></label></div>
-        <div class="form-row"><label class="form-label">🔍 Режим проверки галлюцинаций</label><select class="form-select" id="halluc-mode"><option value="Проверять и отбрасывать">Проверять и отбрасывать</option><option value="Проверять, но сохранять">Проверять, но сохранять</option><option value="Отключить проверку" selected>Отключить проверку</option></select></div>
+        <div class="form-row" id="check-rotation-row"><label class="form-checkbox"><input type="checkbox" id="check-rotation" checked><label for="check-rotation">🔄 Автоопределение поворота</label></label></div>
+        <div class="form-row" id="halluc-row"><label class="form-label">🔍 Режим проверки галлюцинаций</label><select class="form-select" id="halluc-mode"><option value="Проверять и отбрасывать">Проверять и отбрасывать</option><option value="Проверять, но сохранять">Проверять, но сохранять</option><option value="Отключить проверку" selected>Отключить проверку</option></select></div>
         <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="force-reprocess"><label for="force-reprocess">🔄 Принудительная обработка (игнорировать чекпоинт)</label></label></div>
-        <div class="form-row"><label class="form-checkbox"><input type="checkbox" id="use-fast-ext"><label for="use-fast-ext">⚡ Быстрое извлечение для текстовых PDF</label></label></div>
+        <div class="form-row" id="fast-ext-row"><label class="form-checkbox"><input type="checkbox" id="use-fast-ext"><label for="use-fast-ext">⚡ Быстрое извлечение для текстовых PDF</label></label></div>
       </div>
     </div>
     <div class="form-row mt-1"><label class="form-label">Ключевые слова (через запятую):</label><input type="text" class="form-input" id="keywords"></div>
@@ -88,6 +100,62 @@
   const ua = document.getElementById("use-all-files");
   const LS_KEY = "docstream_scan_job";
   let currentJobId = null;
+  let currentEngine = "tesseract";
+  let vllmAvailable = {{ "true" if local_mode_available else "false" }};
+
+  // ═══ ФИЧА 3: проверка Tesseract + управление движком ═══
+  async function checkTesseract() {
+    const box = document.getElementById("tess-status");
+    try {
+      const d = await fetchJSON("/enhancements/api/tesseract");
+      if (d.available) {
+        box.innerHTML = '<span class="tess-badge ok">✅ Tesseract доступен' +
+          (d.version ? ' · ' + escapeHtml(d.version) : '') +
+          '</span> <span class="tiny muted">langs: ' + (d.langs || []).slice(0, 8).join(", ") + '</span>';
+        // подставляем языки в селект
+        const langSel = document.getElementById("tess-lang");
+        if (d.langs && d.langs.length) {
+          langSel.innerHTML = d.langs.map(l => '<option value="' + escapeHtml(l) + '">' + escapeHtml(l) + '</option>').join("");
+          if (d.langs.includes("rus")) langSel.value = "rus";
+        }
+      } else {
+        box.innerHTML = '<span class="tess-badge fail">❌ Tesseract НЕ найден</span> <span class="tiny muted">Установите tesseract или положите бинарник в web_ui/tesseract/</span>';
+      }
+    } catch (e) {
+      box.innerHTML = '<span class="tess-badge fail">❌ Не удалось проверить Tesseract</span>';
+    }
+  }
+
+  function applyEngine(engine) {
+    currentEngine = engine;
+    document.querySelectorAll("#ocr-engine-group .form-radio").forEach(r => {
+      r.classList.toggle("selected", r.dataset.engine === engine);
+      r.querySelector("input").checked = (r.dataset.engine === engine);
+    });
+    // vLLM-специфичные настройки — скрываем при tesseract
+    const isVllm = engine === "vllm";
+    ["dpi-row","max-img-row","max-conc-row","check-rotation-row","halluc-row","fast-ext-row"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = isVllm ? "" : "none";
+    });
+    const tessLangRow = document.getElementById("tess-lang-row");
+    if (tessLangRow) tessLangRow.style.display = isVllm ? "none" : "";
+    // блокировка vLLM, если локальный режим недоступен
+    const vllmLabel = document.getElementById("engine-vllm-label");
+    if (vllmLabel) {
+      if (!vllmAvailable) {
+        vllmLabel.style.opacity = "0.45";
+        vllmLabel.title = "Локальный режим недоступен (vLLM не установлен)";
+        if (engine === "vllm") { applyEngine("tesseract"); return; }
+      } else {
+        vllmLabel.style.opacity = "1";
+        vllmLabel.title = "";
+      }
+    }
+  }
+  document.querySelectorAll("#ocr-engine-group .form-radio").forEach(r => {
+    r.addEventListener("click", () => applyEngine(r.dataset.engine));
+  });
 
   async function loadFolders() {
     fs.innerHTML = '<option value="">— загрузка... —</option>';
@@ -101,13 +169,8 @@
     }
   }
 
-  // ────── ПОКАЗ ЗАДАЧИ (running / pending / недавно завершённая) ──────
-  function showJobPanel() {
-    document.getElementById("scan-progress").style.display = "block";
-  }
-  function hideJobPanel() {
-    document.getElementById("scan-progress").style.display = "none";
-  }
+  function showJobPanel() { document.getElementById("scan-progress").style.display = "block"; }
+  function hideJobPanel() { document.getElementById("scan-progress").style.display = "none"; }
 
   function renderResultsFromJob(j) {
     if (!j || !j.result) return;
@@ -131,7 +194,6 @@
     sessionStorage.setItem(LS_KEY, jobId);
     showJobPanel();
     document.getElementById("scan-log").innerHTML = "";
-
     if (initial) {
       document.getElementById("scan-bar").style.width = Math.round((initial.progress || 0) * 100) + "%";
       document.getElementById("scan-status-text").textContent = initial.status_text || initial.status;
@@ -140,7 +202,6 @@
       document.getElementById("scan-bar").style.width = "0%";
       document.getElementById("scan-status-text").textContent = "♻️ Восстановление...";
     }
-
     pollJob(jobId, {
       interval: 1200,
       onUpdate: (j) => {
@@ -167,14 +228,12 @@
   }
 
   async function resumeIfActive() {
-    // 1. sessionStorage — быстро
     const stored = sessionStorage.getItem(LS_KEY);
     if (stored) {
       try {
         const r = await fetch(withBase("/api/job/" + stored));
         if (r.ok) {
           const j = await r.json();
-          // Подключаемся и к running, и к недавно завершённой, чтобы показать результат
           const isRecentFinished = ["done", "error", "cancelled"].includes(j.status) &&
             (Date.now() / 1000 - (j.finished_at || 0)) < 1800;
           if (["running", "pending"].includes(j.status) || isRecentFinished) {
@@ -185,18 +244,13 @@
       } catch (e) {}
       sessionStorage.removeItem(LS_KEY);
     }
-
-    // 2. Fallback: спросим сервер — есть ли активная или недавно завершённая задача
     try {
       const d = await fetchJSON("/api/jobs?kind=scan_ocr&include_finished=1&limit=10");
       const jobs = Array.isArray(d.jobs) ? d.jobs : [];
       const active = jobs.find(j => j.status === "running" || j.status === "pending");
       if (active) { attachToJob(active.id, active); return; }
-      const recent = jobs.find(j =>
-        ["done", "error", "cancelled"].includes(j.status) && j.is_recent
-      );
+      const recent = jobs.find(j => ["done", "error", "cancelled"].includes(j.status) && j.is_recent);
       if (recent) {
-        // Показываем результат, но НЕ подписываемся на поллинг (он уже завершён)
         currentJobId = recent.id;
         showJobPanel();
         document.getElementById("scan-bar").style.width = "100%";
@@ -207,44 +261,81 @@
         renderResultsFromJob(recent);
       }
     } catch (e) {}
+    // также tesseract-задачи
+    try {
+      const d2 = await fetchJSON("/api/jobs?kind=scan_tesseract&include_finished=1&limit=5");
+      const jobs2 = Array.isArray(d2.jobs) ? d2.jobs : [];
+      const active2 = jobs2.find(j => j.status === "running" || j.status === "pending");
+      if (active2) { attachToJob(active2.id, active2); }
+    } catch (e) {}
   }
-  // ────── /ПОКАЗ ЗАДАЧИ ──────
 
   function bindStartButton() {
     document.getElementById("start-btn").addEventListener("click", async () => {
       const folder = fs.value;
       if (!folder) { toast("Выберите папку", "warn"); return; }
-      const data = {
-        folder, use_all_files: ua.checked,
-        max_files: parseInt(document.getElementById("max-files").value),
-        max_pages: parseInt(document.getElementById("max-pages").value),
-        file_timeout: parseInt(document.getElementById("file-timeout").value),
-        skip_errors: document.getElementById("skip-errors").checked,
-        save_content: document.getElementById("save-content").checked,
-        dpi_matrix: parseFloat(document.getElementById("dpi").value),
-        max_image_size: parseInt(document.getElementById("max-img").value),
-        max_concurrent: parseInt(document.getElementById("max-conc").value),
-        check_rotation: document.getElementById("check-rotation").checked,
-        hallucination_mode: document.getElementById("halluc-mode").value,
-        force_reprocess: document.getElementById("force-reprocess").checked,
-        save_partial: document.getElementById("save-partial").checked,
-        enable_checkpoint: document.getElementById("enable-ckpt").checked,
-        use_fast_extraction: document.getElementById("use-fast-ext").checked,
-        keywords: document.getElementById("keywords").value,
-        filter_mode: document.getElementById("filter-mode").value,
-      };
-      showJobPanel();
-      document.getElementById("scan-results").style.display = "none";
-      document.getElementById("scan-log").innerHTML = "";
-      document.getElementById("scan-bar").style.width = "0%";
-      document.getElementById("scan-status-text").textContent = "Запуск...";
-      try {
-        const d = await fetchJSON("/llm/scans/api/start", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-        });
-        if (d.error) { toast(d.error, "error"); hideJobPanel(); return; }
-        attachToJob(d.job_id, d);
-      } catch (e) { toast("Ошибка: " + e.message, "error"); hideJobPanel(); }
+
+      if (currentEngine === "tesseract") {
+        // ═══ Tesseract endpoint ═══
+        const data = {
+          folder, use_all_files: ua.checked,
+          max_files: parseInt(document.getElementById("max-files").value),
+          max_pages: parseInt(document.getElementById("max-pages").value),
+          skip_errors: document.getElementById("skip-errors").checked,
+          save_content: document.getElementById("save-content").checked,
+          save_partial: document.getElementById("save-partial").checked,
+          keywords: document.getElementById("keywords").value,
+          filter_mode: document.getElementById("filter-mode").value,
+          lang: document.getElementById("tess-lang").value,
+          file_timeout: parseInt(document.getElementById("file-timeout").value),
+        };
+        showJobPanel();
+        document.getElementById("scan-results").style.display = "none";
+        document.getElementById("scan-log").innerHTML = "";
+        document.getElementById("scan-bar").style.width = "0%";
+        document.getElementById("scan-status-text").textContent = "Запуск Tesseract...";
+        try {
+          const d = await fetchJSON("/llm/scans/api/start_tesseract", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+          });
+          if (d.error) { toast(d.error, "error"); hideJobPanel(); return; }
+          attachToJob(d.job_id, d);
+        } catch (e) { toast("Ошибка: " + e.message, "error"); hideJobPanel(); }
+      } else {
+        // ═══ vLLM endpoint (только если доступен) ═══
+        if (!vllmAvailable) { toast("Локальный режим недоступен — используйте Tesseract", "warn"); return; }
+        const data = {
+          folder, use_all_files: ua.checked,
+          max_files: parseInt(document.getElementById("max-files").value),
+          max_pages: parseInt(document.getElementById("max-pages").value),
+          file_timeout: parseInt(document.getElementById("file-timeout").value),
+          skip_errors: document.getElementById("skip-errors").checked,
+          save_content: document.getElementById("save-content").checked,
+          dpi_matrix: parseFloat(document.getElementById("dpi").value),
+          max_image_size: parseInt(document.getElementById("max-img").value),
+          max_concurrent: parseInt(document.getElementById("max-conc").value),
+          check_rotation: document.getElementById("check-rotation").checked,
+          hallucination_mode: document.getElementById("halluc-mode").value,
+          force_reprocess: document.getElementById("force-reprocess").checked,
+          save_partial: document.getElementById("save-partial").checked,
+          enable_checkpoint: true,
+          use_fast_extraction: document.getElementById("use-fast-ext").checked,
+          keywords: document.getElementById("keywords").value,
+          filter_mode: document.getElementById("filter-mode").value,
+        };
+        showJobPanel();
+        document.getElementById("scan-results").style.display = "none";
+        document.getElementById("scan-log").innerHTML = "";
+        document.getElementById("scan-bar").style.width = "0%";
+        document.getElementById("scan-status-text").textContent = "Запуск vLLM...";
+        try {
+          const d = await fetchJSON("/llm/scans/api/start", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+          });
+          if (d.error) { toast(d.error, "error"); hideJobPanel(); return; }
+          attachToJob(d.job_id, d);
+        } catch (e) { toast("Ошибка: " + e.message, "error"); hideJobPanel(); }
+      }
     });
 
     document.getElementById("scan-cancel").addEventListener("click", () => {
@@ -253,10 +344,11 @@
   }
 
   function boot() {
+    checkTesseract();
+    applyEngine(vllmAvailable ? "tesseract" : "tesseract");
     loadFolders();
     ua.addEventListener("change", loadFolders);
     bindStartButton();
-    // даём DOM чуть времени, чтобы resumeIfActive не гонялся с loadFolders
     setTimeout(resumeIfActive, 50);
   }
 
@@ -267,4 +359,3 @@
   }
 })();
 </script>
-{% endif %}
