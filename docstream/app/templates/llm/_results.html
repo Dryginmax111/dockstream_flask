@@ -1,4 +1,60 @@
-{# /llm/results — list output files + download #}
+{# /llm/results — list output files + DF merge (фича 5) #}
+
+{# ═══ ФИЧА 5: ОБЪЕДИНЕНИЕ DATAFRAME — замена 'Сканированные' заглушек распознанным текстом ═══ #}
+<div class="card">
+  <div class="card-title">🔗 Объединение DataFrame</div>
+  <div class="muted small mb-2">
+    Первичный df (после загрузки/обработки файлов) содержит заглушки <code>Сканированные</code>/<code>СКАН</code> для сканов.
+    Выберите распознанный df (результат OCR/Tesseract) — заглушки будут заменены распознанным текстом по совпадению имени файла.
+  </div>
+  <div class="merge-ui-grid">
+    <div class="merge-panel">
+      <div class="mp-title">📥 Первичный DataFrame <span class="badge accent tiny">(DATA_DIR)</span></div>
+      <select class="form-select mb-1" id="merge-primary-select"><option value="">— загрузка... —</option></select>
+      <button class="btn btn-sm" id="merge-preview-primary">👁️ Предпросмотр</button>
+      <div id="merge-primary-info" class="tiny muted mt-1"></div>
+    </div>
+    <div class="merge-panel">
+      <div class="mp-title">📷 Распознанный DataFrame <span class="badge accent tiny">(RESULTS_BASE_PATH)</span></div>
+      <select class="form-select mb-1" id="merge-scan-select"><option value="">— загрузка... —</option></select>
+      <button class="btn btn-sm" id="merge-preview-scan">👁️ Предпросмотр</button>
+      <div id="merge-scan-info" class="tiny muted mt-1"></div>
+    </div>
+  </div>
+
+  <div class="collapsible">
+    <div class="collapsible-header"><span>⚙️ Настройки объединения</span><span class="chevron">▶</span></div>
+    <div class="collapsible-body">
+      <div class="cols-3">
+        <div class="form-row">
+          <label class="form-label">Колонка-ключ для сопоставления</label>
+          <input type="text" class="form-input" id="merge-match-col" value="file_name" placeholder="file_name">
+          <div class="form-hint">По этой колонке ищется совпадение между df</div>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Колонка с контентом (в первичном df)</label>
+          <input type="text" class="form-input" id="merge-content-col" value="content" placeholder="content">
+          <div class="form-hint">Где находятся заглушки 'Сканированные'</div>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Маркеры заглушек (через запятую)</label>
+          <input type="text" class="form-input" id="merge-stub-markers" value="Сканированные,СКАН,SCAN,сканирован">
+          <div class="form-hint">Строки с этими маркерами будут заменены</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="btn-row mt-1">
+    <button class="btn btn-primary btn-lg" id="merge-run-btn" disabled>🔗 Объединить (заменить заглушки)</button>
+  </div>
+
+  <div id="merge-result" style="display:none" class="mt-2"></div>
+  <div id="merge-preview-modal-target"></div>
+</div>
+
+<div class="divider"></div>
+
 <div class="card">
   <div class="card-title">📊 Последняя обработка</div>
   <div class="muted small">Здесь собраны файлы результатов (Excel/CSV) из папки OUTPUT_DIR. Загрузите или удалите их.</div>
@@ -21,6 +77,102 @@
     return r.json();
   }
 
+  // ═══ ФИЧА 5: загрузка списков df для merge ═══
+  async function loadMergeSources() {
+    const ps = document.getElementById("merge-primary-select");
+    const ss = document.getElementById("merge-scan-select");
+    try {
+      const [prim, scan] = await Promise.all([
+        fetchJSON("/enhancements/api/primary-dfs"),
+        fetchJSON("/enhancements/api/scan-dfs"),
+      ]);
+      ps.innerHTML = (prim.files || []).map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ · ${f.modified})</option>`).join("") || '<option value="">— нет df —</option>';
+      ss.innerHTML = (scan.files || []).map(f => `<option value="${f.name}">${f.name} (${f.size_mb} МБ · ${f.modified})</option>`).join("") || '<option value="">— нет распознанных df —</option>';
+    } catch (e) {
+      toast("Не удалось загрузить списки df: " + e.message, "error");
+    }
+    checkMergeReady();
+  }
+
+  function checkMergeReady() {
+    const ready = document.getElementById("merge-primary-select").value && document.getElementById("merge-scan-select").value;
+    document.getElementById("merge-run-btn").disabled = !ready;
+  }
+  document.getElementById("merge-primary-select").addEventListener("change", checkMergeReady);
+  document.getElementById("merge-scan-select").addEventListener("change", checkMergeReady);
+
+  async function previewDf(selectId, infoId, endpoint) {
+    const sel = document.getElementById(selectId);
+    if (!sel.value) return;
+    try {
+      const d = await fetchJSON(endpoint + "?path=" + encodeURIComponent(sel.value));
+      const info = document.getElementById(infoId);
+      info.innerHTML = `Строк: <strong>${d.rows}</strong> · колонки: <code>${(d.columns || []).slice(0, 8).join(", ")}</code>`;
+      // открываем модал с превью
+      const head = (d.columns || []).map(c => "<th>" + escapeHtml(c) + "</th>").join("");
+      const body = (d.preview || []).slice(0, 20).map(row =>
+        "<tr>" + (d.columns || []).map(c => "<td>" + escapeHtml(row[c] === null || row[c] === undefined ? "" : String(row[c]).slice(0, 80)) + "</td>").join("") + "</tr>"
+      ).join("");
+      openModal("Предпросмотр: " + escapeHtml(sel.value), `
+        <div class="tiny muted mb-1">Строк: ${d.rows} · показано первых 20</div>
+        <div class="table-wrap" style="max-height:400px;overflow:auto">
+          <table class="data-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+        </div>
+      `, '<button class="btn" onclick="closeModal()">Закрыть</button>');
+    } catch (e) {
+      toast("Предпросмотр: " + e.message, "error");
+    }
+  }
+  document.getElementById("merge-preview-primary").addEventListener("click", () => previewDf("merge-primary-select", "merge-primary-info", "/enhancements/api/df-preview"));
+  document.getElementById("merge-preview-scan").addEventListener("click", () => previewDf("merge-scan-select", "merge-scan-info", "/enhancements/api/df-preview"));
+
+  document.getElementById("merge-run-btn").addEventListener("click", async () => {
+    const primary = document.getElementById("merge-primary-select").value;
+    const scan = document.getElementById("merge-scan-select").value;
+    if (!primary || !scan) return;
+    const body = {
+      primary_df: primary, scan_df: scan,
+      match_column: document.getElementById("merge-match-col").value.trim() || "file_name",
+      content_column: document.getElementById("merge-content-col").value.trim() || "content",
+      stub_markers: document.getElementById("merge-stub-markers").value.split(",").map(s => s.trim()).filter(Boolean),
+    };
+    showLoading("Объединение DataFrame...");
+    try {
+      const d = await fetchJSON("/enhancements/api/merge-dfs", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      hideLoading();
+      const box = document.getElementById("merge-result");
+      if (d.error) { box.style.display = "block"; box.innerHTML = '<div class="alert alert-error">❌ ' + escapeHtml(d.error) + '</div>'; return; }
+      box.style.display = "block";
+      box.innerHTML = `
+        <div class="alert alert-success">
+          <span class="alert-icon">✅</span>
+          <div class="alert-text">Объединение завершено. Заглушек найдено: <strong>${d.stubs_found}</strong>, заменено: <strong>${d.replaced}</strong>, без совпадения: ${d.no_match}.</div>
+        </div>
+        <div class="merge-stat-grid">
+          <div class="stat-tile"><div class="stat-value">${d.rows}</div><div class="stat-label">Строк в df</div></div>
+          <div class="stat-tile accent"><div class="stat-value">${d.replaced}</div><div class="stat-label">Заменено</div></div>
+          <div class="stat-tile"><div class="stat-value">${d.no_match}</div><div class="stat-label">Нет совпадения</div></div>
+          <div class="stat-tile"><div class="stat-value">${d.scan_rows}</div><div class="stat-label">В распознанном</div></div>
+        </div>
+        <div class="mt-1">
+          <div class="card-row"><span class="muted tiny">Feather:</span><code class="tiny">${escapeHtml(d.merged_feather || "—")}</code></div>
+          <div class="card-row"><span class="muted tiny">Excel:</span><code class="tiny">${escapeHtml(d.merged_excel || "—")}</code></div>
+        </div>
+        <div class="btn-row mt-1">
+          <a class="btn btn-sm" href="${d.merged_excel ? withBase('/file-manager/api/download?path=' + encodeURIComponent(d.merged_excel)) : '#'}">📥 Скачать Excel</a>
+          <a class="btn btn-sm" href="${d.merged_feather ? withBase('/file-manager/api/download?path=' + encodeURIComponent(d.merged_feather)) : '#'}">📁 Скачать Feather</a>
+        </div>`;
+      toast("Объединено: заменено " + d.replaced + " из " + d.stubs_found, "success");
+    } catch (e) {
+      hideLoading();
+      toast("Ошибка: " + e.message, "error");
+    }
+  });
+
+  // ═══原有的 файлы результатов ═══
   async function load() {
     try {
       const d = await fetchJSON("/llm/results/api/files");
@@ -58,8 +210,9 @@
   }
 
   function boot() {
+    loadMergeSources();
     load();
-    document.getElementById("refresh-btn").addEventListener("click", load);
+    document.getElementById("refresh-btn").addEventListener("click", () => { load(); loadMergeSources(); });
   }
 
   if (document.readyState === "loading") {
