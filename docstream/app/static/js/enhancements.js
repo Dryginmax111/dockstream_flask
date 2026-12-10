@@ -7,8 +7,8 @@
 
   // ─── ThemeManager (фича 7) ───
   const ThemeManager = {
-    current: "beige",
-    swatches: ["beige", "light", "dark", "midnight", "ocean"],
+    current: "aurora",
+    swatches: ["aurora", "graphite", "nord", "solarized", "tokyonight", "catppuccin"],
     async load() {
       // 1. из localStorage (быстро)
       let theme = localStorage.getItem("docstream_theme");
@@ -17,14 +17,14 @@
           const r = await fetch(withBase(ENH_BASE + "/api/settings"));
           if (r.ok) {
             const d = await r.json();
-            theme = d.theme || "beige";
+            theme = d.theme || "aurora";
           }
         } catch (e) {}
       }
-      this.apply(theme || "beige");
+      this.apply(theme || "aurora");
     },
     apply(theme) {
-      if (!this.swatches.includes(theme)) theme = "beige";
+      if (!this.swatches.includes(theme)) theme = "aurora";
       this.current = theme;
       document.documentElement.setAttribute("data-theme", theme);
       localStorage.setItem("docstream_theme", theme);
