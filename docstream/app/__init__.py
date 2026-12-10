@@ -185,6 +185,8 @@ def create_app(config_overrides: dict = None) -> Flask:
         _log("  ✓ app.blueprints.install")
         from app.blueprints.file_manager import bp as fm_bp
         _log("  ✓ app.blueprints.file_manager")
+        from app.blueprints.enhancements import bp as enh_bp
+        _log("  ✓ app.blueprints.enhancements")
     except Exception as e:
         _log(f"  ✗ FAILED: {type(e).__name__}: {e}")
         _log(traceback.format_exc())
@@ -197,6 +199,7 @@ def create_app(config_overrides: dict = None) -> Flask:
         app.register_blueprint(llm_bp, url_prefix="/llm")
         app.register_blueprint(install_bp, url_prefix="/install")
         app.register_blueprint(fm_bp, url_prefix="/file-manager")
+        app.register_blueprint(enh_bp, url_prefix="/enhancements")
         _log(f"  ✓ {len(list(app.url_map.iter_rules()))} routes registered")
     except Exception as e:
         _log(f"  ✗ FAILED: {type(e).__name__}: {e}")
@@ -237,4 +240,3 @@ except Exception as e:
     _log(f"FATAL during create_app() at module level: {type(e).__name__}: {e}")
     _log(traceback.format_exc())
     raise
-

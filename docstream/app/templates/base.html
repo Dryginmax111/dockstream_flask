@@ -11,6 +11,24 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/glass.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/enhancements.css') }}">
+
+  {# ─── THEME INIT: применяем тему как можно раньше, без мигания (фича 7) ─── #}
+  <script>
+    (function() {
+      try {
+        var t = localStorage.getItem("docstream_theme") || "beige";
+        var allowed = ["beige","light","dark","midnight","ocean"];
+        if (allowed.indexOf(t) === -1) t = "beige";
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { document.documentElement.setAttribute("data-theme", "beige"); }
+      try {
+        var w = parseInt(localStorage.getItem("docstream_sidebar_w")) || 280;
+        if (w < 220) w = 220; if (w > 560) w = 560;
+        document.documentElement.style.setProperty("--sidebar-w", w + "px");
+      } catch (e) {}
+    })();
+  </script>
 
   {# withBase context-aware — см. ниже #}
   <script>
@@ -47,6 +65,12 @@
       <a href="{{ url_for('file_manager.page') }}" class="nav-link {% if request.path.startswith('/file-manager') %}active{% endif %}">Файловый менеджер</a>
     </nav>
     <div class="topbar-meta">
+      {# ─── ИНДИКАТОР ЗАГРУЖЕННОЙ ЛОКАЛЬНОЙ МОДЕЛИ (фича 6) ─── #}
+      <span id="topbar-model-chip" class="topbar-model-chip idle" title="Статус модели">
+        <span class="chip-dot"></span>
+        <span class="chip-name">—</span>
+      </span>
+
       {# ─── ГЛОБАЛЬНЫЙ ИНДИКАТОР АКТИВНЫХ ЗАДАЧ ─── #}
       <div id="global-jobs-indicator" class="global-jobs-indicator" style="display:none;">
         <button class="global-jobs-toggle" id="global-jobs-toggle" title="Активные задачи">
@@ -56,6 +80,32 @@
         <div class="global-jobs-panel" id="global-jobs-panel" style="display:none;"></div>
       </div>
       <span class="mode-chip">{{ mode_label }}</span>
+
+      {# ─── ШЕСТЕРЁНКА НАСТРОЕК: темы + ширина сайдбара (фича 7) ─── #}
+      <div style="position:relative;">
+        <button class="settings-gear" title="Настройки интерфейса">⚙</button>
+        <div class="settings-dropdown">
+          <div class="sd-title">🎨 Настройки интерфейса</div>
+          <div class="sd-section">
+            <div class="sd-label">Тема оформления</div>
+            <div class="theme-grid">
+              <div class="theme-swatch" data-theme-val="beige" title="Бежевая (стекло)">Беж</div>
+              <div class="theme-swatch" data-theme-val="light" title="Светлая">Свет</div>
+              <div class="theme-swatch" data-theme-val="dark" title="Тёмная">Тём</div>
+              <div class="theme-swatch" data-theme-val="midnight" title="Полночь">Ночь</div>
+              <div class="theme-swatch" data-theme-val="ocean" title="Океан">Мор</div>
+            </div>
+          </div>
+          <div class="sd-section">
+            <div class="sd-label">Ширина сайдбара</div>
+            <div class="sidebar-width-row">
+              <input type="range" id="sidebar-width-slider" min="220" max="560" value="280" step="10">
+              <span class="sw-val" id="sidebar-width-val">280px</span>
+            </div>
+            <div class="tiny muted mt-1">Также можно перетаскивать правый край сайдбара мышью.</div>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -63,6 +113,8 @@
     {% block sidebar %}
     <aside class="sidebar glass">
       {% block sidebar_content %}{% endblock %}
+      {# ─── RESIZE HANDLE (фича 7) ─── #}
+      <div class="sidebar-resize-handle" title="Перетащите для изменения ширины"></div>
     </aside>
     {% endblock %}
 
@@ -82,6 +134,7 @@
   </div>
 
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/enhancements.js') }}"></script>
 
   {# ─── ГЛОБАЛЬНЫЙ ИНДИКАТОР — JS ─── #}
   <script>
@@ -146,7 +199,6 @@
         wrap.style.display = "flex";
         cnt.textContent = activeCount;
       } else if (recentFinished.length > 0 && (Date.now() - lastActive) < 120000) {
-        // ещё 2 минуты показываем «только что завершилось»
         wrap.style.display = "flex";
         cnt.textContent = "✓";
       } else {
@@ -154,7 +206,6 @@
       }
       if (activeCount > 0) lastActive = Date.now();
 
-      // Panel
       if (!isOpen) return;
       const items = [...jobs, ...recentFinished];
       if (!items.length) {

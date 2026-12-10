@@ -1,4 +1,5 @@
 {# /llm/gigachat — GigaChat entity extraction #}
+{# ФИЧИ 2 (чанки) + 4 (расширенные настройки LLM) #}
 <div class="card">
   <div class="card-title">📁 Выбор DataFrame</div>
   <div class="cols-3-1">
@@ -53,6 +54,78 @@
   <div id="template-info" class="alert alert-info" style="display:none"></div>
 </div>
 
+{# ═══ ФИЧА 4: РАСШИРЕННЫЕ НАСТРОЙКИ LLM ДЛЯ API-ИЗВЛЕЧЕНИЯ ═══ #}
+<div class="collapsible">
+  <div class="collapsible-header"><span>⚙️ Расширенные настройки LLM (фича 4)</span><span class="chevron">▶</span></div>
+  <div class="collapsible-body">
+    <div class="llm-params-grid">
+      <div class="llm-param-cell">
+        <label>🌡️ Temperature</label>
+        <div class="lpc-row">
+          <input type="range" id="llm-temperature" min="0" max="2" step="0.05" value="0.3" oninput="document.getElementById('llm-temperature-val').textContent = this.value">
+          <span class="lpc-val" id="llm-temperature-val">0.3</span>
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>🎯 Top P</label>
+        <div class="lpc-row">
+          <input type="range" id="llm-top-p" min="0" max="1" step="0.05" value="0.95" oninput="document.getElementById('llm-top-p-val').textContent = this.value">
+          <span class="lpc-val" id="llm-top-p-val">0.95</span>
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>🔁 Repetition penalty</label>
+        <div class="lpc-row">
+          <input type="range" id="llm-rep-penalty" min="0" max="2" step="0.05" value="1" oninput="document.getElementById('llm-rep-penalty-val').textContent = this.value">
+          <span class="lpc-val" id="llm-rep-penalty-val">1</span>
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>📏 Max tokens</label>
+        <div class="lpc-row">
+          <input type="number" class="form-input" id="llm-max-tokens" min="0" max="32000" value="2048" style="flex:1">
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>⏱️ Request timeout (сек)</label>
+        <div class="lpc-row">
+          <input type="number" class="form-input" id="llm-timeout" min="10" max="600" value="180" style="flex:1">
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>🔁 Повторов при ошибке</label>
+        <div class="lpc-row">
+          <input type="number" class="form-input" id="llm-retries" min="0" max="10" value="2" style="flex:1">
+        </div>
+      </div>
+    </div>
+    <div class="divider"></div>
+    {# ФИЧА 2: чанки промежуточных результатов #}
+    <div class="llm-params-grid">
+      <div class="llm-param-cell">
+        <label>📦 Размер чанка (документов, 0 = выкл)</label>
+        <div class="lpc-row">
+          <input type="number" class="form-input" id="chunk-size" min="0" max="5000" value="50" style="flex:1">
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>💾 Сохранять чанки</label>
+        <div class="lpc-row" style="padding-top:6px">
+          <label class="form-checkbox"><input type="checkbox" id="save-chunks" checked><label for="save-chunks">Сохранять промежуточные результаты в RESULTS_BASE_PATH/gigachat_chunks/</label></label>
+        </div>
+      </div>
+      <div class="llm-param-cell">
+        <label>💾 Автосохранение финала</label>
+        <div class="lpc-row" style="padding-top:6px">
+          <span class="badge badge-success">вкл</span>
+          <span class="tiny muted">xlsx → OUTPUT_DIR, feather → RESULTS_BASE_PATH</span>
+        </div>
+      </div>
+    </div>
+    <div class="tiny muted mt-1">Все файлы результатов автоматически создаются в lm_files (results / output) — для каждого события обработки.</div>
+  </div>
+</div>
+
 <div class="card">
   <div class="cols-2">
     <div class="form-row">
@@ -84,6 +157,7 @@
 <div id="result-box" style="display:none" class="card">
   <div class="card-title">📋 Результаты</div>
   <div id="result-stats" class="stat-grid"></div>
+  <div id="result-files" class="mt-1"></div>
   <div class="btn-row mt-1">
     <button class="btn btn-primary" id="dl-excel">📥 Excel</button>
     <button class="btn" id="dl-csv">📄 CSV</button>
@@ -154,7 +228,6 @@
     }
   }
 
-  // ─────────── CROSS-TAB RESUME ───────────
   function attachToJob(jobId) {
     currentJobId = jobId;
     sessionStorage.setItem(LS_KEY, jobId);
@@ -198,7 +271,6 @@
       if (d.jobs && d.jobs.length) attachToJob(d.jobs[0].id);
     } catch (e) {}
   }
-  // ─────────── /CROSS-TAB RESUME ───────────
 
   function checkReady() {
     const ready = currentFeather && ts.value && ms.value;
@@ -237,7 +309,8 @@
 
     document.getElementById("start-btn").addEventListener("click", () => {
       document.getElementById("confirm-card").style.display = "block";
-      document.getElementById("confirm-info").innerHTML = "Будет обработано: <strong>" + escapeHtml(currentFeather || "—") + "</strong><br>Модель: <code>" + escapeHtml(ms.value) + "</code><br>Шаблон: <strong>" + escapeHtml(ts.selectedOptions[0]?.text || "—") + "</strong>";
+      const chunkSize = parseInt(document.getElementById("chunk-size").value) || 0;
+      document.getElementById("confirm-info").innerHTML = "Будет обработано: <strong>" + escapeHtml(currentFeather || "—") + "</strong><br>Модель: <code>" + escapeHtml(ms.value) + "</code><br>Шаблон: <strong>" + escapeHtml(ts.selectedOptions[0]?.text || "—") + "</strong><br>Чанки: " + (chunkSize ? "по " + chunkSize + " док." : "выкл") + " · temperature=" + document.getElementById("llm-temperature").value;
     });
     document.getElementById("confirm-no").addEventListener("click", () => {
       document.getElementById("confirm-card").style.display = "none";
@@ -249,10 +322,25 @@
       document.getElementById("proc-log").innerHTML = "";
       document.getElementById("proc-bar").style.width = "0%";
       document.getElementById("proc-status").textContent = "Запуск...";
+      // ═══ ФИЧА 4: собираем llm_params ═══
+      const llmParams = {
+        temperature: parseFloat(document.getElementById("llm-temperature").value),
+        top_p: parseFloat(document.getElementById("llm-top-p").value),
+        repetition_penalty: parseFloat(document.getElementById("llm-rep-penalty").value),
+        max_tokens: parseInt(document.getElementById("llm-max-tokens").value) || 2048,
+        request_timeout: parseInt(document.getElementById("llm-timeout").value) || 180,
+        retry_attempts: parseInt(document.getElementById("llm-retries").value) || 2,
+      };
+      const chunkSize = parseInt(document.getElementById("chunk-size").value) || 0;
+      const saveChunks = document.getElementById("save-chunks").checked;
       try {
-        const d = await fetchJSON("/llm/gigachat/api/start", {
+        // ═══ ФИЧИ 2+4: start_v2 с llm_params + chunk_size + save_chunks ═══
+        const d = await fetchJSON("/enhancements/gigachat/api/start_v2", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ feather_name: currentFeather, template_id: ts.value, model_id: ms.value }),
+          body: JSON.stringify({
+            feather_name: currentFeather, template_id: ts.value, model_id: ms.value,
+            llm_params: llmParams, chunk_size: chunkSize, save_chunks: saveChunks,
+          }),
         });
         if (d.error) { toast(d.error, "error"); return; }
         currentJobId = d.job_id;
@@ -276,7 +364,14 @@
                   '<div class="stat-tile accent"><div class="stat-value">' + (s.success || 0) + '</div><div class="stat-label">Успешно</div></div>' +
                   '<div class="stat-tile"><div class="stat-value">' + (s.no_json || 0) + '</div><div class="stat-label">No JSON</div></div>' +
                   '<div class="stat-tile"><div class="stat-value">' + (s.total_entities || 0) + '</div><div class="stat-label">Сущностей</div></div>' +
-                  '<div class="stat-tile"><div class="stat-value">' + (s.total_time_sec || 0).toFixed(1) + 's</div><div class="stat-label">Время</div></div>';
+                  '<div class="stat-tile"><div class="stat-value">' + (s.total_time_sec || 0).toFixed(1) + 's</div><div class="stat-label">Время</div></div>' +
+                  '<div class="stat-tile"><div class="stat-value">' + (j.result.chunks_saved || 0) + '</div><div class="stat-label">Чанков</div></div>';
+                // ФИЧА 2: показываем пути к сохранённым файлам
+                const filesBox = document.getElementById("result-files");
+                let fhtml = "";
+                if (j.result.feather_path) fhtml += '<div class="card-row"><span class="muted tiny">Feather:</span><code class="tiny">' + escapeHtml(j.result.feather_path) + '</code></div>';
+                if (j.result.excel_path) fhtml += '<div class="card-row"><span class="muted tiny">Excel:</span><code class="tiny">' + escapeHtml(j.result.excel_path) + '</code></div>';
+                filesBox.innerHTML = fhtml || '<div class="muted tiny">Файлы не сохранены</div>';
                 document.getElementById("dl-excel").onclick = () => downloadResult("xlsx");
                 document.getElementById("dl-csv").onclick = () => downloadResult("csv");
                 document.getElementById("dl-feather").onclick = () => downloadResult("feather");
@@ -303,7 +398,7 @@
 
     async function downloadResult(format) {
       try {
-        const r = await fetch(withBase("/llm/gigachat/api/download"), {
+        const r = await fetch(withBase("/enhancements/gigachat/api/download_v2"), {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ job_id: currentJobId, format }),
         });
