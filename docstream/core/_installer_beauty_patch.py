@@ -1,11 +1,10 @@
 """Красивый выбор режима (Полный / Минимальный-API) в инсталлере.
 
 Авто-применяется при импорте: monkey-patch LinearInstallerUI.render_mode_select_step
-на красивые карточки с иконками, описанием и бейджами. Не трогает файл
-main_installer_10.py на диске — патчит метод в памяти.
+на красивые full-width плашки. Не трогает main_installer_10.py на диске.
 
 Использование в блокноте:
-    import core._installer_beauty_patch   # авто-патч красивого выбора режима
+    import core._installer_beauty_patch
     from core.main_installer_10 import main
     controller, ui = main()
 """
@@ -16,83 +15,76 @@ import html as _html
 
 _CARD_CSS = """
 <style>
-.mode-card-wrap {
-    border: 2px solid rgba(148,163,184,0.22);
-    border-radius: 14px;
-    margin: 8px 0;
-    overflow: hidden;
-    transition: all 0.2s ease;
+.ds-mode-row { display:flex; gap:14px; width:100%; margin:10px 0 4px 0; }
+.ds-mode-card {
+    flex: 1 1 0; min-width: 0;
+    border: 2px solid rgba(148,163,184,0.25);
+    border-radius: 16px; overflow: hidden;
     background: rgba(30,41,59,0.55);
+    transition: all 0.2s ease;
+    display: flex; flex-direction: column;
 }
-.mode-card-wrap.selected {
+.ds-mode-card.sel {
     border-color: #10b981;
-    background: rgba(16,185,129,0.10);
-    box-shadow: 0 0 0 3px rgba(16,185,129,0.12);
+    background: rgba(16,185,129,0.12);
+    box-shadow: 0 0 0 3px rgba(16,185,129,0.14);
 }
-.mode-card-inner { padding: 16px 18px; }
-.mode-card-head { display:flex; align-items:center; gap:12px; }
-.mode-card-icon {
-    font-size: 30px; width: 50px; height: 50px; border-radius: 12px;
+.ds-mode-body { padding: 18px 20px 14px 20px; }
+.ds-mode-head { display:flex; align-items:center; gap:14px; }
+.ds-mode-icon {
+    font-size: 34px; width: 56px; height: 56px; border-radius: 14px;
     display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    color: #fff;
 }
-.mode-card-icon.full { background: linear-gradient(135deg,#3b82f6,#8b5cf6); }
-.mode-card-icon.api  { background: linear-gradient(135deg,#0891b2,#0d9488); }
-.mode-card-title { font-size: 15px; font-weight: 700; color: #f1f5f9; }
-.mode-card-sub   { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-.mode-card-badges { display:flex; gap:6px; flex-wrap:wrap; margin-top: 10px; }
-.mode-badge {
-    font-size: 10px; padding: 3px 8px; border-radius: 999px;
-    background: rgba(148,163,184,0.15); color: #cbd5e1; font-family: monospace;
+.ds-mode-icon.full { background: linear-gradient(135deg,#3b82f6,#8b5cf6); }
+.ds-mode-icon.api  { background: linear-gradient(135deg,#0891b2,#0d9488); }
+.ds-mode-title { font-size: 17px; font-weight: 700; color: #f1f5f9; line-height:1.2; }
+.ds-mode-sub   { font-size: 13px; color: #cbd5e1; margin-top: 3px; }
+.ds-mode-badges { display:flex; gap:6px; flex-wrap:wrap; margin-top: 12px; }
+.ds-badge {
+    font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(148,163,184,0.18); color: #e2e8f0; font-family: monospace; font-weight:600;
 }
-.mode-badge.warn { background: rgba(245,158,11,0.15); color: #fbbf24; }
-.mode-badge.ok   { background: rgba(16,185,129,0.15); color: #34d399; }
-.mode-badge.info { background: rgba(59,130,246,0.15); color: #93c5fd; }
-.mode-card-details { font-size: 11px; color: #64748b; line-height: 1.55; margin-top: 8px; }
-.mode-select-btn {
-    width: 100%; height: 36px; border: none; border-radius: 0 0 12px 12px;
-    background: rgba(59,130,246,0.15); color: #93c5fd; font-weight: 600; cursor: pointer;
-    font-size: 13px; transition: all 0.2s;
+.ds-badge.warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+.ds-badge.ok   { background: rgba(16,185,129,0.18); color: #6ee7b7; }
+.ds-badge.info { background: rgba(59,130,246,0.18); color: #93c5fd; }
+.ds-mode-details { font-size: 12px; color: #94a3b8; line-height: 1.55; margin-top: 10px; }
+.ds-mode-selbtn {
+    width: 100%; height: 42px; border: none;
+    background: rgba(59,130,246,0.18); color: #93c5fd;
+    font-weight: 700; font-size: 14px; cursor: pointer; transition: all 0.15s;
 }
-.mode-select-btn:hover { background: rgba(59,130,246,0.3); }
-.mode-select-btn.selected { background: linear-gradient(135deg,#10b981,#059669); color: #fff; }
+.ds-mode-selbtn:hover { background: rgba(59,130,246,0.32); }
+.ds-mode-card.sel .ds-mode-selbtn {
+    background: linear-gradient(135deg,#10b981,#059669); color: #fff;
+}
 </style>
 """
 
 
-def _build_mode_card(icon, icon_cls, title, subtitle, badges, details, value):
+def _mode_card_html(icon, icon_cls, title, subtitle, badges, details):
     badges_html = "".join(
-        f'<span class="mode-badge {b.get("cls","")}">{_html.escape(str(b["text"]))}</span>'
+        f'<span class="ds-badge {b.get("cls","")}">{_html.escape(str(b["text"]))}</span>'
         for b in badges
     )
     details_esc = _html.escape(details).replace("\n", "<br>")
-    html_w = widgets.HTML(f"""
-    <div class="mode-card-inner">
-      <div class="mode-card-head">
-        <div class="mode-card-icon {icon_cls}">{icon}</div>
+    return f"""
+    <div class="ds-mode-body">
+      <div class="ds-mode-head">
+        <div class="ds-mode-icon {icon_cls}">{icon}</div>
         <div>
-          <div class="mode-card-title">{_html.escape(title)}</div>
-          <div class="mode-card-sub">{_html.escape(subtitle)}</div>
+          <div class="ds-mode-title">{_html.escape(title)}</div>
+          <div class="ds-mode-sub">{_html.escape(subtitle)}</div>
         </div>
       </div>
-      <div class="mode-card-badges">{badges_html}</div>
-      <div class="mode-card-details">{details_esc}</div>
+      <div class="ds-mode-badges">{badges_html}</div>
+      <div class="ds-mode-details">{details_esc}</div>
     </div>
-    """)
-    btn = widgets.Button(
-        description="Выбрать этот режим",
-        layout=widgets.Layout(width="100%", height="36px"),
-    )
-    btn.add_class("mode-select-btn")
-    card = widgets.VBox([html_w, btn], layout=widgets.Layout(
-        _dom_classes=("mode-card-wrap",),
-        border="2px solid rgba(148,163,184,0.22)",
-        layout_width="100%",
-    ))
-    return html_w, btn, value
+    """
 
 
 def _beautiful_mode_select(self):
-    """Красивый шаг выбора режима: две карточки Full / API."""
+    """Красивый шаг выбора режима: две full-width плашки Full / API."""
     if not hasattr(self, "installer_mode"):
         self.installer_mode = "full"
 
@@ -112,9 +104,8 @@ def _beautiful_mode_select(self):
     """))
 
     state = {"mode": self.installer_mode}
-    info = widgets.HTML(value="")
 
-    full_html, full_btn, _ = _build_mode_card(
+    full_html = _mode_card_html(
         "🚀", "full", "Полный режим",
         "GigaChat API + локальная LLM (vLLM)",
         [
@@ -123,10 +114,9 @@ def _beautiful_mode_select(self):
             {"text": "GPU 40+ GB", "cls": "warn"},
             {"text": "старт 1–3 мин", "cls": ""},
         ],
-        "Полностью автономная обработка: извлечение сущностей через локальную Qwen-модель\nи OCR сканов через Nanonets. GigaChat также доступен как fallback.",
-        "full",
+        "Полностью автономная обработка: извлечение сущностей через локальную Qwen-модель и OCR сканов через Nanonets. GigaChat также доступен как fallback.",
     )
-    api_html, api_btn, _ = _build_mode_card(
+    api_html = _mode_card_html(
         "🤖", "api", "Минимальный режим (только API)",
         "GigaChat API + Tesseract OCR",
         [
@@ -135,38 +125,49 @@ def _beautiful_mode_select(self):
             {"text": "без GPU", "cls": "ok"},
             {"text": "старт 5–10 сек", "cls": "info"},
         ],
-        "Извлечение сущностей через GigaChat API (внешний сервис).\nOCR сканов — через Tesseract (всегда доступен). Локальные вкладки скрыты в UI.",
-        "api",
+        "Извлечение сущностей через GigaChat API (внешний сервис). OCR сканов — через Tesseract (всегда доступен). Локальные вкладки скрыты в UI.",
     )
+
+    # Каждая плашка — HTML + кнопка выбора, в VBox с динамической рамкой
+    full_btn = widgets.Button(description="Выбрать", button_style="",
+                              layout=widgets.Layout(width="100%", height="42px"))
+    full_btn.add_class("ds-mode-selbtn")
+    api_btn = widgets.Button(description="Выбрать", button_style="",
+                             layout=widgets.Layout(width="100%", height="42px"))
+    api_btn.add_class("ds-mode-selbtn")
+
+    full_card = widgets.VBox([widgets.HTML(full_html), full_btn],
+                             layout=widgets.Layout(flex="1 1 0%", min_width="0"))
+    full_card._dom_classes = ("ds-mode-card",)
+    api_card = widgets.VBox([widgets.HTML(api_html), api_btn],
+                            layout=widgets.Layout(flex="1 1 0%", min_width="0"))
+    api_card._dom_classes = ("ds-mode-card",)
+
+    info = widgets.HTML(value="")
 
     def _update_info():
         m = state["mode"]
         if m == "api":
             info.value = (
-                "<div class='status-info' style='margin-top:12px;'>"
+                "<div class='status-info' style='margin-top:10px;'>"
                 "<b>Минимальный режим выбран.</b> Установка ~15 пакетов, без GPU. "
                 "Извлечение через GigaChat API, OCR через Tesseract."
                 "</div>"
             )
         else:
             info.value = (
-                "<div class='status-warning' style='margin-top:12px;'>"
+                "<div class='status-warning' style='margin-top:10px;'>"
                 "<b>Полный режим выбран.</b> Установка ~50 пакетов (~3 GB), нужен GPU. "
                 "Первый старт 1–3 минуты."
                 "</div>"
             )
 
     def _highlight():
-        if state["mode"] == "full":
-            full_btn.button_style = "success"
-            full_btn.description = "✓ Полный режим выбран"
-            api_btn.button_style = ""
-            api_btn.description = "Выбрать этот режим"
-        else:
-            api_btn.button_style = "success"
-            api_btn.description = "✓ Минимальный режим выбран"
-            full_btn.button_style = ""
-            full_btn.description = "Выбрать этот режим"
+        # динамическая рамка через CSS-класс (sel) — обновляем _dom_classes
+        full_card._dom_classes = ("ds-mode-card", "sel") if state["mode"] == "full" else ("ds-mode-card",)
+        api_card._dom_classes = ("ds-mode-card", "sel") if state["mode"] == "api" else ("ds-mode-card",)
+        full_btn.description = "✓ Полный режим выбран" if state["mode"] == "full" else "Выбрать"
+        api_btn.description = "✓ Минимальный режим выбран" if state["mode"] == "api" else "Выбрать"
 
     def on_full(_b):
         state["mode"] = "full"; _highlight(); _update_info()
@@ -177,16 +178,10 @@ def _beautiful_mode_select(self):
     full_btn.on_click(on_full)
     api_btn.on_click(on_api)
 
-    back_btn = widgets.Button(
-        description="← Назад к токену",
-        button_style="",
-        layout=widgets.Layout(width="48%", height="42px", margin="16px 0 0 0"),
-    )
-    next_btn = widgets.Button(
-        description="Далее →",
-        button_style="primary",
-        layout=widgets.Layout(width="48%", height="42px", margin="16px 0 0 2%"),
-    )
+    back_btn = widgets.Button(description="← Назад к токену", button_style="",
+                              layout=widgets.Layout(width="48%", height="42px", margin="14px 0 0 0"))
+    next_btn = widgets.Button(description="Далее →", button_style="primary",
+                              layout=widgets.Layout(width="48%", height="42px", margin="14px 0 0 2%"))
 
     def on_next(_b):
         self.installer_mode = state["mode"]
@@ -205,9 +200,12 @@ def _beautiful_mode_select(self):
     _highlight()
     _update_info()
 
+    # row of two equal-width cards via HBox
+    cards_row = widgets.HBox([full_card, api_card],
+                             layout=widgets.Layout(width="100%"))
+    cards_row._dom_classes = ("ds-mode-row",)
     display(widgets.VBox([
-        widgets.HBox([widgets.VBox([full_html, full_btn]), widgets.VBox([api_html, api_btn])],
-                     layout=widgets.Layout(width="100%")),
+        cards_row,
         info,
         widgets.HBox([back_btn, next_btn], layout=widgets.Layout(justify_content="center", width="100%")),
     ], layout=widgets.Layout(width="100%")))
