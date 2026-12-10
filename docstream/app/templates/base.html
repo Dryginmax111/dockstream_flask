@@ -17,11 +17,11 @@
   <script>
     (function() {
       try {
-        var t = localStorage.getItem("docstream_theme") || "beige";
-        var allowed = ["beige","light","dark","midnight","ocean"];
-        if (allowed.indexOf(t) === -1) t = "beige";
+        var t = localStorage.getItem("docstream_theme") || "aurora";
+        var allowed = ["aurora","graphite","nord","solarized","tokyonight","catppuccin"];
+        if (allowed.indexOf(t) === -1) t = "aurora";
         document.documentElement.setAttribute("data-theme", t);
-      } catch (e) { document.documentElement.setAttribute("data-theme", "beige"); }
+      } catch (e) { document.documentElement.setAttribute("data-theme", "aurora"); }
       try {
         var w = parseInt(localStorage.getItem("docstream_sidebar_w")) || 280;
         if (w < 220) w = 220; if (w > 560) w = 560;
@@ -89,11 +89,12 @@
           <div class="sd-section">
             <div class="sd-label">Тема оформления</div>
             <div class="theme-grid">
-              <div class="theme-swatch" data-theme-val="beige" title="Бежевая (стекло)">Беж</div>
-              <div class="theme-swatch" data-theme-val="light" title="Светлая">Свет</div>
-              <div class="theme-swatch" data-theme-val="dark" title="Тёмная">Тём</div>
-              <div class="theme-swatch" data-theme-val="midnight" title="Полночь">Ночь</div>
-              <div class="theme-swatch" data-theme-val="ocean" title="Океан">Мор</div>
+              <div class="theme-swatch" data-theme-val="aurora" title="Aurora — светлая тёплая">Aurora</div>
+              <div class="theme-swatch" data-theme-val="solarized" title="Solarized Light">Solar</div>
+              <div class="theme-swatch" data-theme-val="graphite" title="Graphite — тёмная">Graph</div>
+              <div class="theme-swatch" data-theme-val="nord" title="Nord — polar night">Nord</div>
+              <div class="theme-swatch" data-theme-val="tokyonight" title="Tokyo Night">Tokyo</div>
+              <div class="theme-swatch" data-theme-val="catppuccin" title="Catppuccin Macchiato">Catpp</div>
             </div>
           </div>
           <div class="sd-section">
